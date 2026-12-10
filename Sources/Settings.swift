@@ -68,6 +68,13 @@ final class Studio:ObservableObject {
             }
         }
     }
+    func applyMapping(_ choices:[String:Int]) {
+        guard let preview,let model=preview.imported else {return}
+        model.bind(to:preview.player.character,overrides:choices)
+        model.apply(source:preview.player.character)
+        draft.mapping=choices
+        preview.needsDisplay=true
+    }
     func apply(){guard !loading,let preview else{return};onApply?(draft,preview.imported)}
 }
 private struct PreviewSurface:NSViewRepresentable {
@@ -162,8 +169,7 @@ private struct MappingView:View {
                 HStack{Button("取消"){dismiss()};Spacer();Button("应用映射"){
                     let used=choices.values.filter{$0>=0}
                     guard Set(used).count==used.count else {studio.library.error="同一个骨骼不能绑定多个角色部位";return}
-                    studio.draft.mapping=choices;model.bind(to:preview.player.character,overrides:choices)
-                    studio.library.save(studio.draft);studio.objectWillChange.send();dismiss()
+                    studio.applyMapping(choices);dismiss()
                 }}
             }
         }.padding(18).frame(width:450,height:490).onAppear{

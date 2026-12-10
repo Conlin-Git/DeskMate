@@ -10,6 +10,11 @@ final class PetView: SCNView {
     var zoom=1.0
     var animated:Bool {imported?.canAnimate ?? true}
     func show(_ model:ImportedModel?, profile:Profile) {
+        let now=ProcessInfo.processInfo.systemUptime
+        player.resetToIdle(at:now)
+        gaze = .zero
+        lastGazeTime=now
+        player.character.look(.zero)
         imported?.root.removeFromParentNode()
         imported=model
         player.character.root.isHidden=model != nil

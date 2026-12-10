@@ -95,6 +95,23 @@ do {
     let previewCharacter=native.preview!.player.character
     try check(previewCharacter.head !== c.head,"桌面与预览的骨骼独立")
     try check(previewCharacter.root.childNode(withName:"character",recursively:false)?.skinner?.baseGeometry === c.root.childNode(withName:"character",recursively:false)?.skinner?.baseGeometry,"桌面与预览共享网格")
+    native.preview!.play(.run,at:0,repeating:true)
+    native.choose(.original)
+    try check(native.preview!.player.action==nil && !native.preview!.player.repeating,"切换角色立即恢复待机")
+    native.preview!.show(model,profile:.original)
+    native.draft.zoom=1.2
+    native.draft.pinnedAction="Jump"
+    native.applyMapping(["Head":model.mapping["Head"]!])
+    try check(lib.profile("original").zoom==1 && lib.profile("original").pinnedAction==nil,"映射只修改草稿")
+    var applied=false
+    native.onApply={profile,prepared in applied=profile.zoom==1.2 && prepared===model}
+    native.apply()
+    try check(applied,"应用时传递预览中的模型和草稿")
+    cycle.play(.clap,at:200,repeating:true)
+    let duration=c.duration(.clap), dt=0.12
+    cycle.tick(200+0.34+duration+dt)
+    let expected=c.sample(.clap,dt)
+    try check(zip(cycle.pose,expected).allSatisfy{$0.matchesLoopEndpoint($1)},"鼓掌过循环点后继续播放")
     let settings=SettingsView(studio:native,library:lib,notify:{},update:{},about:{})
     let w=NSWindow(contentRect:NSRect(x:0,y:0,width:700,height:540),styleMask:[.titled],backing:.buffered,defer:false)
     w.contentView=NSHostingView(rootView:settings)

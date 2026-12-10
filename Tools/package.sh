@@ -21,7 +21,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description').text='角色导入和桌面动作、本地待办提醒、登录启动与软件更新。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='待办气泡与列表同步，整点提醒可合并展示。设置页按需加载 3D 预览，优化 FBX 载入、固定动作循环和角色切换。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})

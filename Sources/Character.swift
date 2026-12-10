@@ -47,6 +47,11 @@ struct Transform {
         rotation = simd_normalize(simd_quatf(ix:a[i+3],iy:a[i+4],iz:a[i+5],r:a[i+6]))
         scale = SIMD3(a[i+7],a[i+8],a[i+9])
     }
+    func matchesLoopEndpoint(_ other:Self) -> Bool {
+        simd_distance_squared(position,other.position) < 0.000001 &&
+        simd_distance_squared(scale,other.scale) < 0.000001 &&
+        abs(simd_dot(rotation.vector,other.rotation.vector)) > 0.99999
+    }
     func blended(_ end: Self, _ t: Float) -> Self {
         var result = self
         result.position += (end.position-position)*t
@@ -376,6 +381,7 @@ final class Player {
     private var from: [Transform]
     private var first: [Transform], last: [Transform], breathPose: [Transform]
     private let standing: [Transform]
+    private var loopBlendDuration=0.0
     private var start = 0.0, enter = 0.0, length = 0.0, leave = 0.0
     private(set) var pose: [Transform]
     init(_ character: Character) {
@@ -403,6 +409,12 @@ final class Player {
         let v=t*t*(3-2*t)
         for i in pose.indices { pose[i]=a[i].blended(b[i],v) }
     }
+    func resetToIdle(at time:Double) {
+        action=nil
+        repeating=false
+        pose=idle(time)
+        character.apply(pose)
+    }
     func returnToIdle(at time:Double) {
         tick(time)
         repeating=false
@@ -422,6 +434,8 @@ final class Player {
         action=next; start=time
         enter = next == .sit && !reseat ? 1.12 : (riseFirst ? 1.08 : 0.34)
         length=character.duration(next)
+        let aligned=zip(first,last).allSatisfy { $0.matchesLoopEndpoint($1) }
+        loopBlendDuration=aligned ? 0:min(0.3,length*0.2)
         if next == .run { length *= 3 }
         leave = next == .sit ? 1.08 : 0.42
     }
@@ -434,8 +448,7 @@ final class Player {
             blend(from,first,k)
         } else if repeating {
             let duration=character.duration(a)
-            // Run has matching endpoints. Crossfade other clips through the seam.
-            let seam=a == .run ? 0.0:min(0.3,duration*0.20)
+            let seam=loopBlendDuration
             let phase=(t-enter).truncatingRemainder(dividingBy:duration+seam)
             if phase<duration || seam==0 {character.sample(a,phase,into:&pose)}
             else {blend(last,first,(phase-duration)/seam)}

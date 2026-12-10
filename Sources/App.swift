@@ -24,7 +24,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private var hourlyMessage=""
     private var shownTasks:[PetTask]=[]
     private var updater:SPUStandardUpdaterController?
-    private let resources=Bundle.main.resourceURL!
     private var activeProfile:Profile {library.profile(library.active)}
     func applicationDidFinishLaunching(_ notification:Notification) {
         do {
