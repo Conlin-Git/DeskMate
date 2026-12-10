@@ -1,6 +1,6 @@
 import AppKit
 
-// An open D around a lightning-shaped counter. All coordinates are in a
+// A closed D around a centered lightning-shaped counter. All coordinates are in a
 // 1024-point design grid and are rendered separately at each Finder size.
 let directory = URL(fileURLWithPath: CommandLine.arguments[1])
 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -21,11 +21,13 @@ func drawMark() {
                controlPoint2: NSPoint(x: 644, y: 302))
     mark.line(to: NSPoint(x: 289, y: 302))
     mark.close()
-    // A diagonal opening joins the bolt to the top edge at every resolution.
+    // Opposite vertices balance about the D's center (511, 512).
+    // The top and bottom tips each leave 73 points of silver.
     let cut = NSBezierPath()
-    cut.move(to: NSPoint(x: 555, y: 730))
-    for point in [NSPoint(x: 390,y: 478), NSPoint(x: 495,y: 478), NSPoint(x: 458,y: 354),
-                  NSPoint(x: 625,y: 559), NSPoint(x: 527,y: 559), NSPoint(x: 596,y: 730)] {
+    cut.move(to: NSPoint(x: 568, y: 649))
+    for point in [NSPoint(x: 410, y: 486), NSPoint(x: 490, y: 486),
+                  NSPoint(x: 454, y: 375), NSPoint(x: 612, y: 538),
+                  NSPoint(x: 532, y: 538)] {
         cut.line(to: point)
     }
     cut.close()
