@@ -130,10 +130,26 @@ do {
     let prefs=UserDefaults(suiteName:UUID().uuidString)!
     let db=out.appendingPathComponent(UUID().uuidString)
     let lib=try Library(directory:db,defaults:prefs)
+    var legacy=Profile.original
+    legacy.slots=["SideSit","Run","Bboy_Hip_Hop_Move","Cocky_Head_Turn","Clap","Catwalk_Idle","Jump","Standing_Thumbs_Up"]
+    legacy.reminder=4
+    prefs.set(try JSONEncoder().encode([legacy]),forKey:"profiles")
+    let migrated=try Library(directory:db,defaults:prefs).profile(legacy.id)
+    try check(migrated.slots == legacy.slots+Array(repeating:"",count:7) && migrated.reminderAction == .clap,"旧八槽按原顺序升级、保留提醒")
+    var sparse=migrated
+    sparse.slots[4]=""; sparse.slots[14]="CrossPeace"; sparse.reminder=14
+    view.show(nil,profile:sparse)
+    try check(sparse.reminderAction == .peace && view.slots.last == .peace,"中间留空时第15槽仍能播放和提醒")
+    lib.save(sparse)
+    try check(try Library(directory:db,defaults:prefs).profile(sparse.id).reminderAction == .peace,"第15槽及提醒重启后保留")
+    sparse.slots[14]=""; view.show(nil,profile:sparse)
+    try check(sparse.reminderAction == nil && !view.slots.contains(.peace),"清空动作后从桌面动作中移除")
+    lib.save(sparse)
+    try check(try Library(directory:db,defaults:prefs).profile(sparse.id).slots == sparse.slots,"空槽和第15槽的位置持久化")
     var p=Profile(id:"qa",name:"样本");p.yaw=1.27;p.zoom=0.9;p.reminder=4;p.pinnedAction="Run";p.slots[1]="Air_Squat"
     lib.save(p);lib.select(p.id)
     let again=try Library(directory:db,defaults:prefs)
-    try check(again.profile(again.active).slots.count==8 && again.profile(again.active).yaw==p.yaw && again.profile(again.active).reminder==4 && again.profile(again.active).pinnedAction=="Run","角色设置持久化")
+    try check(again.profile(again.active).slots.count==15 && again.profile(again.active).yaw==p.yaw && again.profile(again.active).reminder==4 && again.profile(again.active).pinnedAction=="Run","角色设置持久化")
     try check(PetAction.command(URL(string:"misakapet://action/HairBrush")!) == .hair,"旧版指令")
     lib.select("original")
     let native=Studio(library:lib,character:c,tab:1)
@@ -166,7 +182,7 @@ do {
     w.contentView=NSHostingView(rootView:settings)
     w.contentView?.layoutSubtreeIfNeeded()
     try check(w.contentView!.fittingSize.width>=650,"设置窗口布局")
-    print("第二阶段通过：32 个可采样动作、八个槽位、视角和旧版指令。")
+    print("第二阶段通过：32 个可采样动作、15 个槽位、视角和旧版指令。")
     let reminder=Reminders(lib)
     var events:[[PetTask]]=[];reminder.onFire={tasks,_ in events.append(tasks)}
     let now=Date()

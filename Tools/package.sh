@@ -21,7 +21,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='抛硬币时保持交叉步和左手叉腰。右手持币、上抛并接回，硬币沿单一弧线翻转。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='每个角色可设置 15 个桌面动作；旧槽位和提醒保留，新增槽位留空。右键菜单和菜单栏只显示已配置的动作。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})

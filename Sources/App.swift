@@ -110,6 +110,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         if bubble?.isVisible == true {placeBubble()}
         if previous != nil && view.player.action == nil { item.button?.toolTip="Misaka" }
         if now >= nextAutoAction, view.player.action == nil, view.animated {
+            nextAutoAction=now+15
             let alternatives=view.slots.filter{$0 != lastAction}
             if let action=(alternatives.isEmpty ? view.slots:alternatives).randomElement() {play(action)}
         }
@@ -129,8 +130,8 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         menu.addItem(.separator())
         let auto=menu.addItem(withTitle:"自动 · 待机与随机动作",action:#selector(resumeAutomatic),keyEquivalent:"")
         auto.target=self;auto.tag=78
-        let actions=view.slots.contains(.peace) ? view.slots:view.slots+[.peace]
-        for a in actions {
+        var seen=Set<PetAction>()
+        for a in view.slots where seen.insert(a).inserted {
             let row=menu.addItem(withTitle:a.title,action:#selector(choose(_:)),keyEquivalent:"")
             row.target=self;row.representedObject=a.rawValue
         }
@@ -187,7 +188,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         item?.button?.toolTip="Misaka"
     }
     func validateMenuItem(_ item:NSMenuItem)->Bool {
-        if item.tag==79 {return view.animated && !view.player.repeating}
+        if item.tag==79 {return view.animated && !view.slots.isEmpty && !view.player.repeating}
         if item.action == #selector(choose(_:)) {return view.animated}
         return true
     }
@@ -258,7 +259,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             bubbleTimer=timer
         }
         renderBubble()
-        if view.slots.indices.contains(activeProfile.reminder){play(view.slots[activeProfile.reminder])}
+        if let action=activeProfile.reminderAction {play(action)}
     }
     private func renderBubble(){
         guard !shownTasks.isEmpty || !hourlyMessage.isEmpty else {closeBubble();return}

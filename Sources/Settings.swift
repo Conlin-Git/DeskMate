@@ -109,19 +109,26 @@ struct SettingsView:View {
                             Text("动作预览").font(.headline)
                             HStack {actionPicker($studio.action);Button("播放"){studio.play(studio.action)}}.disabled(!preview.animated)
                             Divider()
-                            Text("桌面动作").font(.headline)
-                            ForEach(0..<8,id:\.self){ i in
-                                HStack {Text("\(i+1)").monospacedDigit().foregroundStyle(.secondary)
-                                    actionPicker($studio.draft.slots[i])
-                                    Button {studio.play(studio.draft.slots[i])} label:{Image(systemName:"play.fill")}.disabled(!preview.animated)
-                                    Button {studio.draft.reminder=i} label:{Image(systemName:studio.draft.reminder==i ? "bell.fill":"bell")}.help("提醒时播放这个动作")
-                                }
+                            Text("桌面动作（最多 \(Profile.slotCount) 个）").font(.headline)
+                            ScrollView {
+                                VStack(spacing:8) {
+                                    ForEach(studio.draft.slots.indices,id:\.self){ i in
+                                        let empty=studio.draft.slots[i].isEmpty
+                                        HStack {
+                                            Text("\(i+1)").monospacedDigit().foregroundStyle(.secondary).frame(width:20,alignment:.trailing)
+                                            actionPicker($studio.draft.slots[i], allowsEmpty:true)
+                                            Button {studio.play(studio.draft.slots[i])} label:{Image(systemName:"play.fill")}
+                                                .disabled(empty || !preview.animated)
+                                            Button {studio.draft.reminder=i} label:{Image(systemName:studio.draft.reminder==i && !empty ? "bell.fill":"bell")}
+                                                .disabled(empty).help("提醒时播放这个动作")
+                                        }
+                                    }
+                                }.padding(.trailing,4)
                             }
                             Picker("桌面播放",selection:$studio.draft.pinnedAction){
                                 Text("自动 · 每 15 秒随机").tag(nil as String?)
                                 ForEach(PetAction.allCases,id:\.rawValue){Text("固定 · "+$0.title).tag(Optional($0.rawValue))}
                             }.disabled(!preview.animated)
-                            Spacer()
                             Button("放到桌面"){studio.apply()}.buttonStyle(.borderedProminent)
                         }.frame(width:248)
                     }.disabled(studio.loading).overlay {if studio.loading {ProgressView("正在载入角色…")}}
@@ -149,8 +156,11 @@ struct SettingsView:View {
         .alert("Misaka",isPresented:Binding(get:{!library.error.isEmpty},set:{if !$0{library.error=""}})){Button("好"){library.error=""}} message:{Text(library.error)}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in login=SMAppService.mainApp.status}
     }
-    private func actionPicker(_ selected:Binding<String>)->some View {
-        Picker("",selection:selected){ForEach(PetAction.allCases,id:\.rawValue){Text($0.title).tag($0.rawValue)}}.labelsHidden()
+    private func actionPicker(_ selected:Binding<String>, allowsEmpty:Bool=false)->some View {
+        Picker("",selection:selected){
+            if allowsEmpty {Text("未设置").tag("")}
+            ForEach(PetAction.allCases,id:\.rawValue){Text($0.title).tag($0.rawValue)}
+        }.labelsHidden()
     }
 }
 private struct MappingView:View {

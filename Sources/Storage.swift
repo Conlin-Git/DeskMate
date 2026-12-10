@@ -5,7 +5,15 @@ struct Profile: Codable, Identifiable {
     let id:String
     var name:String
     var pinnedAction:String?
-    var slots=["Breathing_Idle","Waving","Agreeing","Clap","Arm_Stretching","Catwalk_Walk","Jump","Pointing_Forward"]
+    static let slotCount = 15
+    static func paddedSlots(_ configured: [String]) -> [String] {
+        Array(configured.prefix(slotCount)) + Array(repeating:"", count:max(0,slotCount-configured.count))
+    }
+    var slots = paddedSlots(["Breathing_Idle","Waving","Agreeing","Clap","Arm_Stretching","Catwalk_Walk","Jump","Pointing_Forward"])
+    var reminderAction: PetAction? {
+        guard slots.indices.contains(reminder) else { return nil }
+        return PetAction(rawValue:slots[reminder])
+    }
     var reminder=7, yaw:Float=0, zoom:Double=1, mapping:[String:Int]=[:]
     static let original=Profile(id:"original",name:"御坂美琴")
 }
@@ -71,7 +79,12 @@ final class Library:ObservableObject {
         database=try TaskDatabase(directory.appendingPathComponent("tasks.sqlite"))
         tasks=try database.load()
         let all=defaults.data(forKey:"profiles").flatMap{try? JSONDecoder().decode([Profile].self,from:$0)} ?? [.original]
-        profiles=all;active=defaults.string(forKey:"activeProfile") ?? "original"
+        profiles=all.map { saved in
+            var profile=saved
+            profile.slots=Profile.paddedSlots(saved.slots)
+            return profile
+        }
+        active=defaults.string(forKey:"activeProfile") ?? "original"
         hourly=defaults.bool(forKey:"hourly");hourlyText=defaults.string(forKey:"hourlyText") ?? "起来走走，看看远处。"
     }
     func profile(_ id:String)->Profile {profiles.first(where:{$0.id==id}) ?? .original}
