@@ -33,7 +33,7 @@ else
 fi
 unzip -qo Assets/MisakaModel.zip -d "$CONTENTS/Resources"
 swiftc -O -module-cache-path "$BUILD/swift-cache" Tools/figure.swift -o "$BUILD/figure"
-"$BUILD/figure" "$CONTENTS/Resources"
+"$BUILD/figure" "$CONTENTS/Resources" "$PWD/Assets/flick-secondary.json"
 ditto Brand/Face "$CONTENTS/Resources/Face"
 cp Resources/companion-lines.json "$CONTENTS/Resources/"
 swiftc -O -module-cache-path "$BUILD/swift-cache" Sources/TextScore.swift Tools/bake_dialogue.swift -o "$BUILD/bake-dialogue"

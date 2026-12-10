@@ -3,4 +3,5 @@ __pycache__/
 .DS_Store
 /Assets/*
 !/Assets/catalog.json
+!/Assets/flick-secondary.json
 !/Assets/MisakaModel.zip

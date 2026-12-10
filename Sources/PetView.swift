@@ -5,6 +5,7 @@ final class PetView: SCNView {
     let player: Player
     private(set) var imported:ImportedModel?
     private var blink = Blink()
+    private var flickEffect: FlickEffect?
     var mouthOpening = 0.0
     var conversationMood: FaceMood?
     var preview=false
@@ -15,6 +16,8 @@ final class PetView: SCNView {
     var animated:Bool {imported?.canAnimate ?? true}
     func show(_ model:ImportedModel?, profile:Profile) {
         let now=ProcessInfo.processInfo.systemUptime
+        flickEffect?.hide()
+        player.keepsHandsClear=model == nil
         player.resetToIdle(at:now)
         gaze = .zero
         lastGazeTime=now
@@ -36,9 +39,19 @@ final class PetView: SCNView {
         player.tick(time)
         if !preview {followMouse(time:time)}
         if imported == nil {
-            player.character.face?.apply(conversationMood ?? FaceMood(action:player.action),
+            var mood = conversationMood ?? FaceMood(action:player.action)
+            if player.action == .coinFlick, let clipTime = player.clipTime,
+               let release = player.character.clips[.coinFlick]?.releaseFrame,
+               abs(clipTime-Double(release)/30+0.09) < 0.27 {
+                mood = .angry
+            }
+            player.character.face?.apply(mood,
                                          blink:blink.amount(at:time), opening:mouthOpening)
         }
+        if imported == nil, player.action == .coinFlick, let time = player.clipTime {
+            if flickEffect == nil { flickEffect=FlickEffect(character:player.character) }
+            flickEffect?.update(clipTime:time,camera:cameraNode)
+        } else { flickEffect?.hide() }
         imported?.apply(source:player.character)
         needsDisplay=true
     }

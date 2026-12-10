@@ -6,9 +6,10 @@ struct Joint: Codable {
     let name:String, parent:Int
     var rest:[Float], inverse:[Float]
 }
-struct Clip: Codable { let name:String, offset:Int, frames:Int; var lift:[Float]? }
+struct Clip: Codable { let name:String; var offset:Int, frames:Int; var lift:[Float]?; var releaseFrame: Int?; var launch: [Float]? }
 struct Mesh: Codable { let name:String, vertices:Int, triangles:Int; var liningTriangles: Int? }
 struct Rig: Codable { var bones:[Joint]; var clips:[Clip]; var meshes:[Mesh] }
+struct FlickSecondary: Decodable { let releaseFrame: Int; let frames: [[[Float]]] }
 let folder=URL(fileURLWithPath:CommandLine.arguments[1])
 func file(_ name:String)->URL {folder.appendingPathComponent(name)}
 func floats(_ name:String)throws->[Float] {
@@ -221,9 +222,19 @@ func bakeSkirtLining() throws {
 }
 try bakeSkirtLining()
 
+var token=try floats("coin.vertex")
+var coinCenter = SIMD3<Float>.zero
+for i in stride(from:0,to:token.count,by:8) {
+    let point = shape(vec(token,i))
+    put(point,&token,i)
+    coinCenter += point
+}
+coinCenter /= Float(token.count/8)
+try write(token,"coin.vertex")
 let newBind = bind.indices.map { index -> simd_float4x4 in
     var result = bind[index]
-    result[3] = SIMD4(shape(fitted[index]), 1)
+    // Centre the coin's pivot so interpolating its spin cannot bend the trajectory.
+    result[3] = SIMD4(index == coin ? coinCenter : shape(fitted[index]), 1)
     return result
 }
 var shifts=[SIMD3<Float>]()
@@ -236,9 +247,6 @@ for i in joints.indices {
     var inv=newBind[i].inverse
     rig.bones[i].inverse=withUnsafeBytes(of:&inv){Array($0.bindMemory(to:Float.self))}
 }
-var token=try floats("coin.vertex")
-for i in stride(from:0,to:token.count,by:8) {put(shape(vec(token,i)),&token,i)}
-try write(token,"coin.vertex")
 var chair=try floats("chair.vertex")
 for i in stride(from:0,to:chair.count,by:8) {put(vec(chair,i)*scale,&chair,i)}
 // Lift the seat rails toward the fitted pelvis, leaving the feet and backrest in place.
@@ -354,7 +362,7 @@ func bakePeace(_ values: inout [Float], _ clip: Clip) {
         for c in 0..<4 { values[offset+chest+c] = rotation[c] }
     }
 }
-func fitDancingSkirt(_ guides: [Int], world: [simd_float4x4], values: inout [Float], base: Int) {
+func fitMovingSkirt(_ guides: [Int], running: Bool, world: [simd_float4x4], values: inout [Float], base: Int) {
     let pelvis = rotation(of:world[hips]) * rotation(of:newBind[hips]).inverse
     func thigh(_ side: String) -> SIMD3<Float> {
         let line = world[joint(side+"Leg")][3] - world[joint(side+"UpLeg")][3]
@@ -367,19 +375,20 @@ func fitDancingSkirt(_ guides: [Int], world: [simd_float4x4], values: inout [Flo
         let leg = name.contains("Left") ? left : (name.contains("Right") ? right : (left+right)*0.5)
         // Let the pleats follow the thigh without twisting the skirt with its entire rotation.
         let forward = front ? max(0,leg.z) : min(0,leg.z)
-        let bend = simd_quatf(angle:-0.72*forward,axis:SIMD3(1,0,0))
+        let strideLift = running && front ? max(0,forward-0.54) : 0
+        let bend = simd_quatf(angle:-0.72*forward-0.64*strideLift,axis:SIMD3(1,0,0))
         let flare = simd_quatf(angle:0.42*leg.x,axis:SIMD3(0,0,1))
         let desired = pelvis * flare * bend * rotation(of:newBind[i])
         let parent = joints[i].parent
         let local = simd_normalize(rotation(of:world[parent]).inverse * desired).vector
         for c in 0..<4 { values[base+i*10+3+c] = local[c] }
-        let lift = pelvis.act(SIMD3<Float>(0,0.015*abs(forward),0.031*forward))
+        let lift = pelvis.act(SIMD3<Float>(0,0.015*abs(forward),0.031*forward+0.045*strideLift))
         let point = world[hips][3] + SIMD4(lift,0)
         let position = world[parent].inverse * point
         put(SIMD3(position.x,position.y,position.z),&values,base+i*10)
     }
 }
-func clearDanceContacts(_ clip: Clip, frame: Int, world: [simd_float4x4], values: inout [Float], base: Int) -> Bool {
+func clearMotionContacts(_ clip: Clip, frame: Int, world: [simd_float4x4], values: inout [Float], base: Int) -> Bool {
     func envelope(_ center: Int, radius: Int) -> Float {
         let t = max(0,1-Float(abs(frame-center))/Float(radius))
         return t*t*(3-2*t)
@@ -400,22 +409,25 @@ func clearDanceContacts(_ clip: Clip, frame: Int, world: [simd_float4x4], values
         adjustLimb(jointIndex,tip:tip,turn:turn)
     }
     let pelvis = rotation(of:world[hips]) * rotation(of:newBind[hips]).inverse
-    func lowerHighSteps() -> Bool {
+    func lowerHighSteps(angle: Float = 0.15, running: Bool = false) -> Bool {
         var adjusted = false
         for side in ["Left","Right"] {
             let thigh=joint(side+"UpLeg"), knee=joint(side+"Leg"), foot=joint(side+"Foot")
             let support=joint((side == "Left" ? "Right" : "Left")+"ToeBase")
-            let lift=point(joint(side+"ToeBase")).y-point(support).y
+            let footHeight=point(joint(side+"ToeBase")).y
+            let lift=running ? footHeight : footHeight-point(support).y
             let forward=pelvis.inverse.act(simd_normalize(point(knee)-point(thigh))).z
             let t=min(1,max(0,(forward-0.64)/0.22),max(0,(lift-0.04)/0.075))
             guard t > 0 else { continue }
-            let turn=simd_quatf(angle:0.15*t*t*(3-2*t),axis:pelvis.act(SIMD3(1,0,0)))
+            let turn=simd_quatf(angle:angle*t*t*(3-2*t),axis:pelvis.act(SIMD3(1,0,0)))
             adjustLimb(thigh,tip:foot,turn:turn)
             adjusted=true
         }
         return adjusted
     }
     switch clip.name {
+    case "Run":
+        return lowerHighSteps(angle:0.25,running:true)
     case "Belly_Dance":
         // Clear the hair during the overhead sweep and the support foot on the turn.
         let sweep = envelope(427,radius:10)
@@ -466,13 +478,12 @@ func bake(_ values:inout [Float],_ clip:Clip) {
     var oldWorld=Array(repeating:matrix_identity_float4x4,count:count),newWorld=oldWorld
     var clearance=[Float]()
     let cloth = joints.indices.filter { joints[$0].name.hasPrefix("SkirtFollow_") || joints[$0].name.hasPrefix("SkirtBack_") }
-    let followsHand = clip.name == "CoinFlick"
     let seated = clip.name == "SideSit"
     let dancing = ["Chicken_Dance","Belly_Dance","Bboy_Hip_Hop_Move","Arms_Hip_Hop_Dance"].contains(clip.name)
-    let guides = seated ? cloth : (followsHand ? [coin] : [])
-    let anchor = followsHand ? joint("RightHand") : hips
+    let running = clip.name == "Run"
+    let movingSkirt = dancing || running
     let adjustsHair = clip.name == "HairBrush"
-    let evaluated = guides.isEmpty && !adjustsHair && !dancing ? legs : Array(joints.indices)
+    let evaluated = !seated && !adjustsHair && !movingSkirt ? legs : Array(joints.indices)
     for frame in 0..<clip.frames {
         let base=clip.offset+frame*count*10
         for i in evaluated {
@@ -487,12 +498,10 @@ func bake(_ values:inout [Float],_ clip:Clip) {
             let p=joints[i].parent,local=trs(values,base+i*10)
             newWorld[i]=p<0 ? local:newWorld[p]*local
         }
-        // These channels were authored in world space. Restore their offsets
-        // from the fitted pelvis or hand after changing the limb lengths.
-        for i in guides {
-            let offset = oldWorld[i][3] - oldWorld[anchor][3]
-            var point = newWorld[anchor][3] + offset * scale
-            if seated {
+        if seated {
+            for i in cloth {
+                let offset = oldWorld[i][3] - oldWorld[hips][3]
+                var point = newWorld[hips][3] + offset * scale
                 let front = joints[i].name.hasPrefix("SkirtFollow_")
                 point += front ? SIMD4<Float>(0,0.030,0.040,0) : SIMD4<Float>(0,0.009,0.010,0)
                 // The fitted skirt needs room across both thighs in the crossed pose.
@@ -504,19 +513,18 @@ func bake(_ values:inout [Float],_ clip:Clip) {
                 for c in 0..<3 { values[slot+c] *= 1 + 0.1*abs(axis[c]*across[c]) }
                 let tilt = simd_quatf(angle:front ? -0.15 : -0.07,axis:SIMD3(1,0,0))
                 turnJoint(i,by:tilt,world:newWorld,values:&values,base:base)
+                let local = newWorld[joints[i].parent].inverse * point
+                put(SIMD3(local.x,local.y,local.z),&values,base+i*10)
             }
-            let parent = joints[i].parent
-            let local = parent < 0 ? point : newWorld[parent].inverse * point
-            put(SIMD3(local.x, local.y, local.z), &values, base+i*10)
         }
-        if dancing {
-            if clearDanceContacts(clip,frame:frame,world:newWorld,values:&values,base:base) {
+        if movingSkirt {
+            if clearMotionContacts(clip,frame:frame,world:newWorld,values:&values,base:base) {
                 for i in evaluated {
                     let p=joints[i].parent, local=trs(values,base+i*10)
                     newWorld[i]=p<0 ? local:newWorld[p]*local
                 }
             }
-            fitDancingSkirt(cloth, world:newWorld, values:&values, base:base)
+            fitMovingSkirt(cloth,running:running,world:newWorld,values:&values,base:base)
         }
         if seated { relaxCrossedKnee(world:newWorld,values:&values,base:base) }
         if adjustsHair {
@@ -586,13 +594,7 @@ func bakeToss(_ values: inout [Float], stance: Clip, toss: Clip) {
         handContacts.append(SIMD3(tip.x, tip.y+0.004, tip.z))
     }
 
-    // The shaped coin's vertices are offset from its bone pivot. Rotate it
-    // about its visible centre so the spin cannot introduce a second arc.
     precondition(joints[coin].parent < 0)
-    var center = SIMD3<Float>.zero
-    for i in Swift.stride(from: 0, to: token.count, by: 8) { center += vec(token,i) }
-    center /= Float(token.count/8)
-    let pivotOffset = newBind[coin].inverse * SIMD4(center,1)
     for frame in 0..<toss.frames {
         let k = toss.offset + frame*stride + coin*10
         let t = max(0, min(1, Float(frame-release)/Float(caught-release)))
@@ -602,16 +604,171 @@ func bakeToss(_ values: inout [Float], stance: Clip, toss: Clip) {
             position.y += 4*t*(1-t)*0.30
         }
         let spin = simd_quatf(angle: 0.55 + 4 * Float.pi * t, axis: SIMD3(1,0,0))
-        let offset = SIMD3(pivotOffset.x,pivotOffset.y,pivotOffset.z) * vec(values,k+7)
-        put(position - spin.act(offset), &values, k)
+        put(position,&values,k)
         for c in 0..<4 { values[k+3+c] = spin.vector[c] }
     }
 }
+let secondary = try JSONDecoder().decode(FlickSecondary.self,from:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2])))
+func retimeFlick(_ values: inout [Float], clipIndex: Int) {
+    let clip = rig.clips[clipIndex], stride = count*10
+    // Hold the cocked thumb, then move through the extension and settle in one beat.
+    let beats = [(0,0),(18,12),(28,14),(secondary.releaseFrame,25),(55,34),(65,42),(77,clip.frames-1)]
+    let frames = beats.last!.0+1
+    precondition(secondary.frames.count == frames)
+    var result = [Float]()
+    result.reserveCapacity(frames*stride)
+    for frame in 0..<frames {
+        let upper = beats.firstIndex { $0.0 >= frame && $0.0 > 0 }!
+        let (begin,sourceBegin) = beats[upper-1], (end,sourceEnd) = beats[upper]
+        let t = Float(frame-begin)/Float(end-begin)
+        let source = Float(sourceBegin)+Float(sourceEnd-sourceBegin)*t
+        let first = Int(source), second = min(clip.frames-1,first+1), blend = source-Float(first)
+        for bone in joints.indices {
+            let a=clip.offset+first*stride+bone*10, b=clip.offset+second*stride+bone*10
+            func mix(_ c: Int) -> Float { values[a+c]+(values[b+c]-values[a+c])*blend }
+            func quaternion(_ k: Int) -> simd_quatf {
+                simd_normalize(simd_quatf(vector:SIMD4(values[k+3],values[k+4],values[k+5],values[k+6])))
+            }
+            let q = simd_slerp(quaternion(a),quaternion(b),blend).vector
+            result += [mix(0),mix(1),mix(2),q.x,q.y,q.z,q.w,mix(7),mix(8),mix(9)]
+        }
+    }
+    let limit = clip.offset+clip.frames*stride
+    values.replaceSubrange(clip.offset..<limit,with:result)
+    for i in rig.clips.indices where rig.clips[i].offset >= limit {
+        rig.clips[i].offset += (frames-clip.frames)*stride
+    }
+    rig.clips[clipIndex].frames = frames
+    rig.clips[clipIndex].releaseFrame = secondary.releaseFrame
+}
+func bakeFlick(_ values: inout [Float], _ clip: Clip) {
+    guard let release = clip.releaseFrame else { return }
+    let arm = joint("RightArm"), forearm = joint("RightForeArm"), wrist = joint("RightHand"), head = joint("Head")
+    let skirt = joints.indices.filter { joints[$0].name.hasPrefix("Skirt") }
+    let stanceOffset = clip.offset+release*count*10
+    let stance = Array(values[stanceOffset..<stanceOffset+count*10])
+    let shotDirection = simd_normalize(SIMD3<Float>(-0.98,0.025,0.20))
+    func finger(_ name: String) -> Int { joint("RightHand"+name) }
+    func point(_ m: simd_float4x4) -> SIMD3<Float> { SIMD3(m[3].x,m[3].y,m[3].z) }
+    func ease(_ value: Float) -> Float {
+        let t = min(1,max(0,value))
+        return t*t*(3-2*t)
+    }
+    var world = Array(repeating:matrix_identity_float4x4,count:count)
+    func evaluate(_ base: Int) {
+        for i in joints.indices {
+            let parent = joints[i].parent, local = trs(values,base+i*10)
+            world[i] = parent < 0 ? local : world[parent]*local
+        }
+    }
+    func aim(_ index: Int, child: Int, direction: SIMD3<Float>, amount: Float, base: Int) {
+        let current = simd_normalize(point(world[child])-point(world[index]))
+        let target = simd_normalize(current*(1-amount)+direction*amount)
+        turnJoint(index,by:simd_quatf(from:current,to:target),world:world,values:&values,base:base)
+        evaluate(base)
+    }
+    func sway(_ angles: [Float], basis: simd_quatf) -> simd_quatf {
+        let x = simd_quatf(angle:angles[0],axis:SIMD3(1,0,0))
+        let y = simd_quatf(angle:angles[1],axis:SIMD3(0,1,0))
+        let z = simd_quatf(angle:angles[2],axis:SIMD3(0,0,1))
+        return basis*z*y*x*basis.inverse
+    }
+    let along = simd_normalize(point(newBind[finger("Middle1")])-point(newBind[wrist]))
+    let across = simd_normalize(point(newBind[finger("Index1")])-point(newBind[finger("Pinky1")]))
+    var palm = simd_normalize(simd_cross(along,across))
+    if palm.y > 0 { palm = -palm }
+    let folded = ["Middle","Ring","Pinky"].flatMap { name in
+        (1...3).map { segment -> (Int,SIMD3<Float>,Float) in
+            let current = finger(name+String(segment)), child = finger(name+String(segment+1))
+            let direction = point(newBind[child])-point(newBind[current])
+            let flexionAxis = rotation(of:newBind[current]).inverse.act(simd_normalize(simd_cross(direction,palm)))
+            return (current,flexionAxis,[Float(0.52),0.73,0.49][segment-1])
+        }
+    }
+    var launch = SIMD3<Float>.zero, direction = shotDirection
+    for frame in 0..<clip.frames {
+        let base = clip.offset+frame*count*10
+        let t = Float(frame)
+        let shot = t-Float(release)
+        for i in legs {
+            values.replaceSubrange(base+i*10..<base+i*10+10,with:stance[i*10..<i*10+10])
+        }
+        evaluate(base)
+        let coil = ease((t-5)/17)*ease((3-shot)/16)
+        let recoil = ease(shot/3)*ease((15-shot)/10)
+        let forwardLean = simd_quatf(angle:0.16*coil-0.065*recoil,axis:SIMD3(1,0,0))
+        turnJoint(joint("Spine1"),by:forwardLean,world:world,values:&values,base:base)
+        evaluate(base)
+        let glance = ease((t-19)/21)*ease((Float(clip.frames-1)-t)/17)
+        let look = simd_quatf(angle:-0.63*glance,axis:SIMD3(0,1,0)) * forwardLean.inverse
+        turnJoint(head,by:look,world:world,values:&values,base:base)
+        if coil > 0 {
+            let leftArm = joint("LeftArm"), elbow = joint("LeftForeArm")
+            let current = simd_normalize(point(world[elbow])-point(world[leftArm]))
+            let bracing = simd_normalize(SIMD3<Float>(0.22,-0.90,-0.38))
+            let aim = simd_normalize(current*(1-0.78*coil)+bracing*(0.78*coil))
+            turnJoint(leftArm,by:simd_quatf(from:current,to:aim),world:world,values:&values,base:base)
+        }
+
+        let grip = ease((t-8)/15)*ease((22-shot)/11)
+        for (index,axis,angle) in folded {
+            let k = base+index*10+3
+            let original = simd_quatf(vector:SIMD4(values[k],values[k+1],values[k+2],values[k+3]))
+            let q = (original*simd_quatf(angle:angle*grip,axis:axis)).vector
+            for c in 0..<4 { values[k+c] = q[c] }
+        }
+        evaluate(base)
+        let reach = ease((shot+15)/15)*ease((Float(clip.frames-1)-t)/19)
+        if reach > 0 {
+            aim(arm,child:forearm,direction:shotDirection,amount:reach,base:base)
+            aim(forearm,child:wrist,direction:shotDirection,amount:reach,base:base)
+            aim(wrist,child:finger("Middle1"),direction:shotDirection,amount:reach,base:base)
+        }
+        let line = simd_normalize(point(world[wrist])-point(world[arm]))
+        let aimLine = frame <= release ? line : direction
+        let pointFinger = ease((shot+2)/2)*ease((20-shot)/9)
+        if pointFinger > 0 {
+            for segment in 1...3 {
+                let index = finger("Index"+String(segment)), child = finger("Index"+String(segment+1))
+                let current = simd_normalize(point(world[child])-point(world[index]))
+                let aim = simd_normalize(current*(1-pointFinger)+aimLine*pointFinger)
+                turnJoint(index,by:simd_quatf(from:current,to:aim),world:world,values:&values,base:base)
+                evaluate(base)
+            }
+        }
+
+        let accents = secondary.frames[frame]
+        let headBasis = rotation(of:world[head])*rotation(of:newBind[head]).inverse
+        turnJoint(indices["Fringe_R"]!,by:sway(accents[0],basis:headBasis),world:world,values:&values,base:base)
+        let hipBasis = rotation(of:world[hips])*rotation(of:newBind[hips]).inverse
+        let front = sway(accents[1],basis:hipBasis), back = sway(accents[2],basis:hipBasis)
+        for i in skirt {
+            turnJoint(i,by:joints[i].name.hasPrefix("SkirtFollow_") ? front : back,world:world,values:&values,base:base)
+        }
+
+        let handCoin = 0.80*point(world[finger("Thumb4")])+0.20*point(world[finger("Index2")]) + SIMD3<Float>(0.001,0.007,0.002)
+        if frame == release { launch = handCoin; direction = line }
+        let flight = max(0,t-Float(release))
+        let position = frame < release ? handCoin : launch+direction*(0.15*flight)
+        let spin = simd_quatf(angle:0.42,axis:SIMD3(0,1,0))*simd_quatf(angle:1.14+0.3*coil+1.8*flight,axis:SIMD3(1,0,0))
+        let size: Float = 0.0135*(1-ease((flight-9)/4))+0.00001
+        let k = base+coin*10
+        put(position,&values,k)
+        for c in 0..<4 { values[k+3+c] = spin.vector[c] }
+        put(SIMD3(repeating:size),&values,k+7)
+    }
+    if let index = rig.clips.firstIndex(where: { $0.name == clip.name }) {
+        rig.clips[index].releaseFrame = release
+        rig.clips[index].launch = [launch.x,launch.y,launch.z,direction.x,direction.y,direction.z]
+    }
+}
 var motion=try floats("motion.bin")
+if let index = rig.clips.firstIndex(where: { $0.name == "CoinFlick" }) { retimeFlick(&motion,clipIndex:index) }
 for clip in rig.clips {bake(&motion,clip)}
 guard let stance = rig.clips.first(where: { $0.name == "CrossPeace" }),
       let toss = rig.clips.first(where: { $0.name == "CoinToss" }) else { fatalError("缺少交叉步或抛硬币动作") }
 bakeToss(&motion, stance: stance, toss: toss)
+if let flick = rig.clips.first(where: { $0.name == "CoinFlick" }) { bakeFlick(&motion,flick) }
 try write(motion,"motion.bin")
 for url in try FileManager.default.contentsOfDirectory(at:file("Motions"),includingPropertiesForKeys:nil) where url.pathExtension=="clip" {
     let name="Motions/"+url.lastPathComponent

@@ -34,7 +34,13 @@ struct PetAction: RawRepresentable, Hashable {
 }
 
 struct BoneInfo: Decodable { let name: String; let parent: Int; let rest, inverse: [Float] }
-struct ClipInfo: Decodable { let name: String; let offset, frames: Int; let lift:[Float]? }
+struct ClipInfo: Decodable {
+    let name: String
+    let offset, frames: Int
+    let lift: [Float]?
+    let releaseFrame: Int?
+    let launch: [Float]?
+}
 struct MeshInfo: Decodable { let name: String; let vertices, triangles: Int; let liningTriangles: Int? }
 struct RigInfo: Decodable { let bones: [BoneInfo]; let clips: [ClipInfo]; let meshes: [MeshInfo] }
 struct PetError: LocalizedError { let errorDescription: String?; init(_ s: String) { errorDescription = s } }
@@ -153,6 +159,17 @@ final class Character {
     private var eyeBindInverse = matrix_identity_float4x4
     let spineIndex: Int
     private var lastPose: [Transform] = []
+    private lazy var skirtArms: [(side: Float, arm: Int, elbow: Int, wrist: Int, handPoints: [Int], thigh: Int, knee: Int)] = {
+        let indices = Dictionary(uniqueKeysWithValues: info.bones.enumerated().map { ($0.element.name,$0.offset) })
+        return [("Left",Float(1)),("Right",Float(-1))].compactMap { side, sign in
+            let prefix = "mixamorig:"+side
+            guard let arm = indices[prefix+"Arm"], let elbow = indices[prefix+"ForeArm"],
+                  let wrist = indices[prefix+"Hand"], let thigh = indices[prefix+"UpLeg"],
+                  let knee = indices[prefix+"Leg"] else { return nil }
+            let fingers = ["Thumb3","Index2","Middle2","Ring2","Pinky2"].compactMap { indices[prefix+"Hand"+$0] }
+            return (sign,arm,elbow,wrist,[wrist]+fingers,thigh,knee)
+        }
+    }()
     init(resources: URL) throws {
         func bytes(_ name: String) throws -> Data {
             try Data(contentsOf:resources.appendingPathComponent(name),options:.mappedIfSafe)
@@ -355,6 +372,45 @@ final class Character {
         }
     }
 
+    func clearHangingHands() {
+        let hips = actionGaze.chain[0]
+        let pelvis = bones[hips]
+        let heading = pelvis.simdWorldOrientation * rest[hips].rotation.inverse
+        let inverse = heading.inverse
+        let origin = pelvis.simdWorldPosition
+        func position(_ i: Int) -> SIMD3<Float> {
+            inverse.act(bones[i].simdWorldPosition-origin)
+        }
+        func fade(_ x: Float) -> Float {
+            let t = min(1,max(0,x))
+            return t*t*(3-2*t)
+        }
+        for (side, arm, elbow, wrist, handPoints, thigh, knee) in skirtArms {
+            let hand = position(wrist)
+            let drop = position(elbow).y-hand.y
+            // Fade out as the hand lifts toward the waist or reaches across the body.
+            let hanging = fade((drop-0.035)/0.045) * fade((side*hand.x-0.035)/0.035)
+                        * fade((0.005-hand.y)/0.044) * fade((0.098-abs(hand.z+0.016))/0.026)
+            guard hanging > 0 else { continue }
+            let spread = fade((side*(position(knee).x-position(thigh).x)-0.020)/0.043)
+            var shift: Float = 0
+            for i in handPoints {
+                let p = position(i)
+                let besideHem = fade((p.y+0.166)/0.034) * fade((-0.021-p.y)/0.024)
+                // Model-space envelope of the fitted skirt, widening toward the hem.
+                let hem = 0.114 + (0.035+0.115*spread)*min(0.14,max(0,-p.y))
+                shift = max(shift,(hem+0.013-side*p.x)*besideHem)
+            }
+            guard shift > 0 else { continue }
+            let turn = simd_quatf(angle:side*min(0.24,shift/max(0.16,position(arm).y-hand.y))*hanging,
+                                  axis:heading.act(SIMD3(0,0,1)))
+            let upper = bones[arm]
+            upper.simdWorldOrientation = turn * upper.simdWorldOrientation
+            // Keep the pose cache consistent with the rotation applied to the node.
+            lastPose[arm].rotation = upper.simdOrientation
+        }
+    }
+
     var gazeOrigin: SIMD3<Float> {
         let point = eyeBindInverse * SIMD4<Float>(0, 1.055, 0.037, 1)
         return SIMD3(point.x, point.y, point.z)
@@ -410,10 +466,12 @@ final class Player {
     private var from: [Transform]
     private var first: [Transform], last: [Transform], breathPose: [Transform]
     private let standing: [Transform]
+    var keepsHandsClear = true
     private let leftArmChain: [Int]
     private var releasingWaist = false
     private var loopBlendDuration=0.0
     var entryDuration: Double { enter }
+    private(set) var clipTime: Double?
     private var start = 0.0, enter = 0.0, length = 0.0, leave = 0.0
     private(set) var pose: [Transform]
     init(_ character: Character) {
@@ -428,7 +486,7 @@ final class Player {
             joint = character.info.bones[joint].parent
         }
         leftArmChain = chain.reversed()
-        character.apply(neutral)
+        applyPose()
     }
     func idle(_ time:Double)->[Transform] {
         var p=standing
@@ -448,11 +506,16 @@ final class Player {
         let v=t*t*(3-2*t)
         for i in pose.indices { pose[i]=a[i].blended(b[i],v) }
     }
+    private func applyPose() {
+        character.apply(pose)
+        if keepsHandsClear { character.clearHangingHands() }
+    }
     func resetToIdle(at time:Double) {
         action=nil
+        clipTime=nil
         repeating=false
         pose=idle(time)
-        character.apply(pose)
+        applyPose()
     }
     func returnToIdle(at time:Double) {
         tick(time)
@@ -474,13 +537,15 @@ final class Player {
         action=next; start=time
         enter = next == .sit && !reseat ? 1.12 : (riseFirst ? 1.08 : (next == .peace ? 0.65 : 0.34))
         length=character.duration(next)
+        clipTime=nil
         let aligned=zip(first,last).allSatisfy { $0.matchesLoopEndpoint($1) }
         loopBlendDuration=aligned ? 0:min(0.3,length*0.2)
         if next == .run { length *= 3 }
         leave = next == .sit ? 1.08 : 0.42
     }
     func tick(_ time:Double) {
-        guard let a=action else { breathe(time,into:&pose); character.apply(pose); return }
+        clipTime=nil
+        guard let a=action else { breathe(time,into:&pose); applyPose(); return }
         breathe(time,into:&breathPose)
         let t=max(0,time-start)
         if t < enter {
@@ -497,16 +562,17 @@ final class Player {
             let duration=character.duration(a)
             let seam=loopBlendDuration
             let phase=(t-enter).truncatingRemainder(dividingBy:duration+seam)
-            if phase<duration || seam==0 {character.sample(a,phase,into:&pose)}
+            if phase<duration || seam==0 {clipTime=phase;character.sample(a,phase,into:&pose)}
             else {blend(last,first,(phase-duration)/seam)}
         } else if t<enter+length {
             let motion=t-enter
             let local=a == .run ? motion.truncatingRemainder(dividingBy:character.duration(a)) : motion
+            clipTime=local
             character.sample(a,local,into:&pose)
         } else if t<enter+length+leave {
             let k=(t-enter-length)/leave
             blend(last,breathPose,k)
         } else { action=nil;pose=breathPose }
-        character.apply(pose)
+        applyPose()
     }
 }

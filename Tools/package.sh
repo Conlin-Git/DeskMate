@@ -21,7 +21,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='修复舞蹈抬腿、转身及交叉步的穿模，重新调整侧坐裙摆和膝盖。滚轮和触控板横滑可旋转模型，在通用设置中用滑块调节桌宠高度。待办和陪伴台词采用无声逐字气泡。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='重做硬币发射。美琴正面站定，扣住硬币蓄力，再向画面左侧弹出，指尖电弧、金色亮线和冲击环跟随出手。发梢与裙摆采用 Blender 烘焙的摆动关键帧。修复跑步抬腿和待机、收手时穿过裙摆的问题。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})

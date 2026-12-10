@@ -25,6 +25,22 @@ do {
     let fraction=pelvis.simdWorldPosition.y/crown.simdWorldPosition.y
     try check(abs(fraction-0.618)<0.001,"站姿髋线位于全身高度的黄金分割点")
     func joint(_ name:String)->SIMD3<Float> {c.bones.first{$0.name=="mixamorig:"+name}!.simdWorldPosition}
+    func handsClearSkirt() -> Bool {
+        let hip = joint("Hips")
+        return joint("LeftHandThumb3").x-hip.x > 0.125 && hip.x-joint("RightHandThumb3").x > 0.125
+    }
+    view.player.resetToIdle(at:0)
+    for time in stride(from:0.0,through:3.8,by:0.1) {
+        view.player.tick(time)
+        try check(handsClearSkirt(),"待机呼吸时拇指留在裙摆外侧")
+    }
+    let waving = PetAction(rawValue:"Waving")!
+    view.player.play(waving,at:5)
+    let waveEnd = 5+view.player.entryDuration+c.duration(waving)
+    for time in stride(from:waveEnd,through:waveEnd+0.42,by:0.02) {
+        view.player.tick(time)
+        try check(handsClearSkirt(),"挥手收手过程中避开裙摆")
+    }
     // A fixed peace pose holds through the clip boundary. Both camera axes
     // matter: the back ankle sits behind the support leg, rather than beside it.
     for phase in [0.0, 0.25, 0.5, 0.75, 1.0] {
@@ -64,6 +80,47 @@ do {
     try check(flight[peak]-max(flight.first!,flight.last!)>0.25 &&
               flight[..<peak].enumerated().allSatisfy { $0.element < flight[$0.offset+1] } &&
               zip(flight.dropFirst(peak),flight.dropFirst(peak+1)).allSatisfy { $0 > $1 },"硬币上抛后一次回落")
+    let flick = c.clips[.coinFlick]!
+    let release = Double(flick.releaseFrame!)/30
+    let launch = flick.launch!
+    let direction = SIMD3(launch[3],launch[4],launch[5])
+    try check(direction.x < -0.93 && abs(direction.y) < 0.10,"正面站姿向画面左侧水平发射")
+    c.apply(c.sample(.coinFlick,release-2.0/30))
+    let leftSupport = joint("LeftFoot"), rightSupport = joint("RightFoot")
+    let heldCoin = c.bones[tokenIndex].simdWorldTransform * localCenter
+    try check(simd_distance(SIMD3(heldCoin.x,heldCoin.y,heldCoin.z),joint("RightHandThumb4")) < 0.018,
+              "蓄力时硬币贴在拇指")
+    c.apply(c.sample(.coinFlick,release))
+    let shoulders = simd_normalize(joint("LeftArm")-joint("RightArm"))
+    try check(shoulders.x > 0.90 && simd_distance(joint("LeftFoot"),leftSupport) < 0.001 &&
+              simd_distance(joint("RightFoot"),rightSupport) < 0.001,"发射时正面站定，双脚保持支撑")
+    let indexFinger = simd_normalize(joint("RightHandIndex4")-joint("RightHandIndex1"))
+    try check(simd_dot(indexFinger,direction) > 0.96 &&
+              simd_dot(joint("RightHandIndex4")-joint("RightHandMiddle4"),direction) > 0.01,
+              "弹币后食指指向出射方向，其余手指收拢")
+    let hairJoint = c.info.bones.firstIndex { $0.name == "Fringe_R" }!
+    let hemJoint = c.info.bones.firstIndex { $0.name == "SkirtFollow_Hips" }!
+    let fired = c.sample(.coinFlick,release), swing = c.sample(.coinFlick,release+5.0/30)
+    try check(abs(simd_dot(fired[hairJoint].rotation.vector,swing[hairJoint].rotation.vector)) < 0.99 &&
+              abs(simd_dot(fired[hemJoint].rotation.vector,swing[hemJoint].rotation.vector)) < 0.999,
+              "出手后的发梢和裙摆分别跟随关键帧摆动")
+    for step in [0.5,1.0,2.5,3.0] {
+        c.apply(c.sample(.coinFlick,release+step/30))
+        let coin = c.bones[tokenIndex].simdWorldTransform * localCenter
+        let travel = SIMD3(coin.x-launch[0],coin.y-launch[1],coin.z-launch[2])
+        try check(simd_dot(travel,direction) > 0.05 && simd_length(simd_cross(travel,direction)) < 0.009,
+                  "旋转的硬币沿指尖出射线前进")
+    }
+    view.preview=true
+    view.player.resetToIdle(at:9)
+    view.play(.coinFlick,at:9)
+    view.tick(9+view.player.entryDuration+release+0.02)
+    let lightning = c.root.childNode(withName:"coin-lightning",recursively:false)
+    try check(lightning?.isHidden == false && lightning?.geometry?.elements.count == 6,"硬币离手时绘制闪电和亮线")
+    view.play(waving,at:12)
+    view.tick(12)
+    try check(lightning?.isHidden == true,"切换动作时清理电弧")
+    view.preview=false
     let projection=view.cameraNode.camera!.orthographicScale
     view.rotateByScroll(horizontal:0,vertical:2,precise:false)
     let mouseYaw=view.yaw
