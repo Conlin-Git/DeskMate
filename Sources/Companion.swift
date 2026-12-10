@@ -1,23 +1,7 @@
 import AppKit
 
-enum CompanionOccasion {
-    case boot, unlock, chat
-
-    var lines: [String] {
-        switch self {
-        case .boot: return ["开机啦！我抢到了桌面第一排，今天也一起加油吧！",
-                            "早一步到岗的是本美琴！今天的第一件小事，交给谁呀？"]
-        case .unlock: return ["你回来啦！我有乖乖看家，桌面上的图标一个都没跑。",
-                              "抓到一只回来的人！刚给你把桌面的位置捂热啦。",
-                              "欢迎回来！刚才那枚硬币我接住了，你没看见好可惜。"]
-        case .chat: return ["喝口水嘛，我数三下。三、二……好啦，我也喝！",
-                            "盯着屏幕这么久，陪我找找窗外最远的那棵树？",
-                            "今天的硬币投得可准了。想看？那你可别眨眼！",
-                            "肩膀偷偷抬起来啦？放松一下，我替你看着桌面。",
-                            "刚才差一点就打瞌睡了。嘘，这是我们两个的秘密！",
-                            "举手！我申请占用你三秒，给今天努力的你比个耶。"]
-        }
-    }
+enum CompanionOccasion: String {
+    case boot, unlock, chat, click
 }
 
 // One deadline per active session. Repeated notifications and missed intervals

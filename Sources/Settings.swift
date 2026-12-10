@@ -144,6 +144,7 @@ struct SettingsView:View {
                 Section("桌宠陪伴") {
                     Toggle("开机登录和解锁时欢迎我", isOn:$library.greetings)
                     Toggle("每 15 分钟聊一句", isOn:$library.chatter)
+                    Toggle("点击美琴时回应", isOn:$library.clickReplies)
                     Toggle("朗读待办和陪伴气泡", isOn:$library.readAloud)
                 }
                 Section("软件更新"){

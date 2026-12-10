@@ -44,8 +44,9 @@ final class PetView: SCNView {
         needsDisplay=true
     }
     var headPoint:NSPoint {
-        let node=imported?.head ?? player.character.head
-        let position=projectPoint(node.worldPosition)
+        let character = player.character
+        let eyeLine = imported?.head.simdWorldPosition ?? character.head.simdConvertPosition(character.gazeOrigin,to:nil)
+        let position = projectPoint(SCNVector3(eyeLine))
         return NSPoint(x:CGFloat(position.x),y:isFlipped ? bounds.height-CGFloat(position.y) : CGFloat(position.y))
     }
     override func scrollWheel(with event:NSEvent) {
@@ -59,6 +60,7 @@ final class PetView: SCNView {
     private var gaze = SIMD2<Float>.zero
     private var lastGazeTime = ProcessInfo.processInfo.systemUptime
     var onMenu: ((NSEvent) -> Void)?
+    var onTap: (() -> Void)?
     var onAction: ((PetAction) -> Void)?
     var onMoved: (() -> Void)?
     private var firstPoint=NSPoint.zero, lastPoint=NSPoint.zero
@@ -108,7 +110,10 @@ final class PetView: SCNView {
         cameraNode.camera?.orthographicScale=halfHeight
         needsDisplay=true
     }
-    override func accessibilityPerformPress()->Bool { randomAction();return true }
+    override func accessibilityPerformPress()->Bool { tap();return true }
+    private func tap() {
+        if let onTap { onTap() } else { randomAction() }
+    }
     func randomAction(){ if animated,let a=slots.randomElement(){onAction?(a)} }
     private func screenPoint(_ event: NSEvent) -> NSPoint {
         event.window?.convertPoint(toScreen:event.locationInWindow) ?? NSEvent.mouseLocation
@@ -137,7 +142,7 @@ final class PetView: SCNView {
         else if !dragging {
             if secondary {
                 if event.timestamp-pressTime < moveHoldDuration { onMenu?(event) }
-            } else { randomAction() }
+            } else { tap() }
         }
         dragging=false
     }

@@ -146,6 +146,7 @@ final class Character {
     private let tangents: [PoseTangent]
     let rest: [Transform]
     private(set) var face: PaintedFace?
+    private(set) var silhouette = PetSilhouette()
     let eyes = SCNNode()
     private let actionGaze:ActionGaze
     let head: SCNNode
@@ -227,6 +228,8 @@ final class Character {
                 root.addChildNode(decals.root)
                 face = decals
             }
+            silhouette.addMesh(vertices:shaped,triangles:triangles,weights:weights,indices:ids,
+                               inverses:(inverse+[inverse[headIndex]]).map { simd_float4x4($0.scnMatrix4Value) })
             let geometry = SCNGeometry(sources:sources,
                 elements:[SCNGeometryElement(data:triangles,primitiveType:.triangles,primitiveCount:mesh.triangles,bytesPerIndex:4)])
             let mat = SCNMaterial()
@@ -252,6 +255,7 @@ final class Character {
     }
     // Geometry and motion arrays are immutable. Each view owns its pose and skin bindings.
     init(sharing source:Character) {
+        silhouette=source.silhouette
         info=source.info; clips=source.clips; frames=source.frames; tangents=source.tangents
         rest=source.rest; spineIndex=source.spineIndex; actionGaze=source.actionGaze
         bones=info.bones.map { joint in let node=SCNNode();node.name=joint.name;return node }
@@ -394,6 +398,7 @@ final class Player {
     private var first: [Transform], last: [Transform], breathPose: [Transform]
     private let standing: [Transform]
     private var loopBlendDuration=0.0
+    var entryDuration: Double { enter }
     private var start = 0.0, enter = 0.0, length = 0.0, leave = 0.0
     private(set) var pose: [Transform]
     init(_ character: Character) {

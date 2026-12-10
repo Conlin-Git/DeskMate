@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 func checkCompanion(_ library: Library, defaults: UserDefaults) throws {
     try check(DesktopSession.bootID != nil && DesktopSession.bootID == DesktopSession.bootID,"可读取稳定的本次开机标识")
@@ -23,9 +23,142 @@ func checkCompanion(_ library: Library, defaults: UserDefaults) throws {
     try check(schedule.take(now:7300,greetings:false,chat:false,busy:false) == nil,"关闭后不闲聊")
     let restart = CompanionSchedule(now:20,available:true,firstBoot:false)
     try check(restart.welcome == nil,"同一次开机内重启应用不重复欢迎")
-    try check(library.greetings && library.chatter && library.readAloud,"旧配置的陪伴默认值")
-    library.greetings = false; library.chatter = false; library.readAloud = false
+    try check(library.greetings && library.chatter && library.clickReplies && library.readAloud,"旧配置的陪伴默认值")
+    library.greetings = false; library.chatter = false; library.clickReplies = false; library.readAloud = false
     let saved = try Library(directory:library.directory,defaults:defaults)
-    try check(!saved.greetings && !saved.chatter && !saved.readAloud,"三个设置独立持久化")
+    try check(!saved.greetings && !saved.chatter && !saved.clickReplies && !saved.readAloud,"四个设置独立持久化")
     try check(FaceMood(action:.annoyed) == .angry && FaceMood(action:.jump) == .smile,"动作与表情对应")
+}
+
+func checkBubblePlacement() throws {
+    let plain = BubbleContent.size(tasks:[],message:"陪我起来走两步？",compact:true)
+    let signed = BubbleContent.size(tasks:[],message:DialogueText.reminderPrefix+"水杯等你好久啦！",compact:true)
+    try check(plain.height < signed.height,"普通问候只占一行")
+    for screen in [CGRect(x:0,y:55,width:1280,height:720),CGRect(x:-1024,y:-175,width:1024,height:740)] {
+        for fx in [0.0,0.5,1.0] {
+            for fy in [0.0,0.5,1.0] {
+                let pet = CGRect(x:screen.minX+(screen.width-211)*fx,y:screen.minY+(screen.height-231)*fy,
+                                 width:211,height:231)
+                let head = CGPoint(x:pet.midX,y:pet.maxY-40)
+                for size in [BubbleContent.size(tasks:[],message:"起来走走吧！",compact:true),CGSize(width:264,height:320)] {
+                    guard let bubble = BubblePlacement.fit(size:size,pet:pet,head:head,screen:screen) else {
+                        throw PetError("缺少可用的气泡位置")
+                    }
+                    try check(screen.insetBy(dx:6,dy:6).contains(bubble.frame) && !pet.intersects(bubble.frame),"边角及多显示器避让")
+                    if fx == 0 { try check(bubble.tail == .left,"左边缘向右展示") }
+                    if fx == 1 { try check(bubble.tail == .right,"右边缘向左展示") }
+                }
+            }
+        }
+    }
+    let wide = CGRect(x:0,y:0,width:800,height:600)
+    let pet = CGRect(x:460,y:70,width:320,height:360)
+    let face = CGRect(x:596,y:305,width:48,height:56)
+    let lowHand = CGRect(x:485,y:198,width:38,height:30)
+    let raisedHand = lowHand.offsetBy(dx:20,dy:110)
+    for hand in [lowHand,raisedHand] {
+        let solid = [face,hand]
+        let bubble = BubblePlacement.fit(size:CGSize(width:148,height:80),pet:pet,
+            head:CGPoint(x:face.midX,y:face.midY),screen:wide,obstacles:solid)
+        let nearest = hand == lowHand ? face : hand
+        try check(bubble?.tail == .right && bubble?.frame.maxX == nearest.minX-3,
+                  "贴近头部，仅在同高度有手或道具时让开")
+    }
+    var anchor = BubbleAnchor(), fits = 0
+    let bubbleSize = CGSize(width:148,height:80)
+    func pinned(_ window: CGRect, _ hand: CGRect) -> BubblePlacement? {
+        anchor.resolve(pet:window,screen:wide,size:bubbleSize) {
+            fits += 1
+            let offset = window.minX-pet.minX
+            return BubblePlacement.fit(size:bubbleSize,pet:window,head:CGPoint(x:face.midX+offset,y:face.midY),
+                screen:wide,obstacles:[face,hand].map { $0.offsetBy(dx:offset,dy:0) })
+        }
+    }
+    let initial = pinned(pet,lowHand)!
+    for i in 0..<120 {
+        let still = pinned(pet,i.isMultiple(of:2) ? raisedHand : lowHand)
+        try check(still?.frame == initial.frame && still?.tail == initial.tail && fits == 1,"同一气泡在动作与逐字期间始终固定")
+    }
+    let drag = pinned(pet.offsetBy(dx:-20,dy:0),raisedHand)
+    try check(drag?.frame == initial.frame.offsetBy(dx:-20,dy:0) && fits == 1,"拖动桌宠保留气泡相对位置")
+    let edge = pinned(pet.offsetBy(dx:-460,dy:0),lowHand)
+    try check(edge?.tail == .left && wide.contains(edge!.frame) && fits == 2,"移到对侧边界时换边")
+    let screen = CGRect(x:0,y:0,width:340,height:400), size = CGSize(width:145,height:68)
+    for (y,tail) in [(0.0,BubbleTail.bottom),(200.0,.top)] {
+        let pet = CGRect(x:25.5,y:y,width:290,height:200)
+        let bubble = BubblePlacement.fit(size:size,pet:pet,head:CGPoint(x:170,y:y+155),screen:screen)
+        try check(bubble?.tail == tail,"左右空间不足时上下避让")
+    }
+    try check(BubblePlacement.fit(size:size,pet:screen,head:.zero,screen:screen) == nil,"空间耗尽时不遮住人物")
+}
+
+func checkDialogue(resources: URL, defaults: UserDefaults) throws {
+    let groups = try JSONDecoder().decode([DialogueGroup].self,from:Data(contentsOf:resources.appendingPathComponent("companion-lines.json")))
+    let all = groups.flatMap(\.lines)
+    try check(all.count >= 96 && Set(all).count == all.count,"内置话术数量和唯一性")
+    let scores = try JSONDecoder().decode([String:TextScore].self,from:Data(contentsOf:resources.appendingPathComponent("Dialogue/scores.json")))
+    try check(all.allSatisfy { scores[DialogueText.key($0)]?.beats.count == DialogueText.body($0).count },"每条内置话术都有对应的逐字时间表")
+    var book = try DialogueBook(resources:resources,defaults:defaults)
+    for action in PetAction.allCases {
+        try check(book.pick(.click,action:action,hour:14,away:nil)?.group.action == action.rawValue,action.title+" 的专属回应")
+    }
+    try check(book.pick(.click,action:.peace,pinned:true,hour:14,away:nil)?.group.pinned == true,"比耶固定姿势的续句")
+    try check(book.pick(.click,hour:14,away:nil)?.group.id == "click.any","静态角色或空动作槽的回应")
+    var used = Set<String>()
+    for _ in 0..<28 {
+        let line = book.pick(.chat,hour:14,away:nil)!
+        try check(used.insert(line.text).inserted,"同轮闲聊不重复")
+        book.displayed(line)
+        book = try DialogueBook(resources:resources,defaults:defaults)
+    }
+    let short = (0..<12).map { _ -> DialogueLine in
+        let line = book.pick(.unlock,hour:14,away:20)!
+        book.displayed(line); return line
+    }
+    try check(short.contains{$0.group.away == "short"} && !short.contains{$0.group.away == "long" || $0.group.period != nil},"解锁时长与时段过滤")
+    var taps = ClickRhythm()
+    try check(taps.tap(at:0) == .first && taps.tap(at:0.3) == .quiet && taps.tap(at:0.6) == .rapid &&
+              taps.tap(at:6) == .quiet && taps.tap(at:9) == .first,"三连点、冷却及恢复")
+    let score = TextScore("啊，咪！"), beats = score.beats
+    try check(beats.count == 4 && beats[0].opening > beats[2].opening && beats[2].closedLead > beats[0].closedLead,"字音决定开口幅度与闭唇起音")
+    try check(score.frame(at:-0.1).count == 0 && score.frame(at:0).count == 1 &&
+              score.frame(at:beats[0].end+0.03).opening == 0 && score.frame(at:score.duration).opening == 0,"标点和句末合嘴")
+    let voice = PetSpeech(resources:resources)
+    var observed = [String](), ended = [PetSpeech.Source]()
+    voice.progressed = { _,text in observed.append(text) }
+    voice.completed = { ended.append($0) }
+    voice.enqueue("啊，咪！",from:.click,audible:false)
+    let start = ProcessInfo.processInfo.systemUptime+0.01
+    for i in 0...120 { voice.tick(at:start+Double(i)/120) }
+    try check(observed == ["啊","啊，","啊，咪","啊，咪！"] && ended == [.click] && voice.opening == 0,"静音下完整逐字与收口")
+    observed.removeAll()
+    voice.enqueue("不该读完",from:.chat,audible:false)
+    voice.cancel { $0 == .chat }
+    voice.enqueue("喝水",from:.task("t"),audible:false)
+    for i in 0...120 { voice.tick(at:start+2+Double(i)/120) }
+    try check(observed == ["喝","喝水"] && ended.last == .task("t"),"打断旧台词后只呈现待办")
+}
+
+func checkTapEntry(_ view: PetView) throws {
+    let panel = NSPanel(contentRect:NSRect(x:5,y:5,width:160,height:180),styleMask:.borderless,backing:.buffered,defer:false)
+    panel.contentView = view
+    var taps = 0, actions = 0, menus = 0
+    view.slots = [.clap]
+    view.onTap = { taps += 1 }; view.onAction = { _ in actions += 1 }; view.onMenu = { _ in menus += 1 }
+    func event(_ type: NSEvent.EventType, _ x: CGFloat = 15, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.mouseEvent(with:type,location:NSPoint(x:x,y:16),modifierFlags:flags,timestamp:10,windowNumber:panel.windowNumber,
+                           context:nil,eventNumber:1,clickCount:1,pressure:1)!
+    }
+    view.mouseDown(with:event(.leftMouseDown)); view.mouseUp(with:event(.leftMouseUp))
+    view.rightMouseDown(with:event(.rightMouseDown)); view.rightMouseUp(with:event(.rightMouseUp))
+    view.mouseDown(with:event(.leftMouseDown,15,.control)); view.mouseUp(with:event(.leftMouseUp,15,.control))
+    view.mouseDown(with:event(.leftMouseDown)); view.mouseDragged(with:event(.leftMouseDragged,45)); view.mouseUp(with:event(.leftMouseUp,45))
+    try check(taps == 1 && menus == 2 && actions == 0,"仅普通轻点触发桌面台词，拖动和右键各自独立")
+    _ = view.accessibilityPerformPress()
+    view.randomAction()
+    try check(taps == 2 && actions == 1,"辅助功能轻点可回应，菜单随机动作不触发台词")
+    view.onTap = nil
+    view.mouseDown(with:event(.leftMouseDown)); view.mouseUp(with:event(.leftMouseUp))
+    try check(actions == 2,"未接桌面互动的预览窗口仍能播放动作")
+    panel.contentView = nil
 }

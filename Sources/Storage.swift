@@ -74,6 +74,7 @@ final class Library:ObservableObject {
     @Published var hourlyText:String {didSet{defaults.set(hourlyText,forKey:"hourlyText")}}
     @Published var greetings: Bool { didSet { defaults.set(greetings,forKey:"greetings"); onCompanionChange?() } }
     @Published var chatter: Bool { didSet { defaults.set(chatter,forKey:"chatter"); onCompanionChange?() } }
+    @Published var clickReplies: Bool { didSet { defaults.set(clickReplies,forKey:"clickReplies"); onCompanionChange?() } }
     @Published var readAloud: Bool { didSet { defaults.set(readAloud,forKey:"readAloud"); onCompanionChange?() } }
     var onCompanionChange: (() -> Void)?
     var onSchedule:(()->Void)?, onChangeTask:((PetTask,Bool)->Void)?
@@ -91,6 +92,7 @@ final class Library:ObservableObject {
         active=defaults.string(forKey:"activeProfile") ?? "original"
         greetings = defaults.object(forKey:"greetings") as? Bool ?? true
         chatter = defaults.object(forKey:"chatter") as? Bool ?? true
+        clickReplies = defaults.object(forKey:"clickReplies") as? Bool ?? true
         readAloud = defaults.object(forKey:"readAloud") as? Bool ?? true
         hourly=defaults.bool(forKey:"hourly");hourlyText=defaults.string(forKey:"hourlyText") ?? "起来走走，看看远处。"
     }

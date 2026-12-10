@@ -20,13 +20,21 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private let log=Logger(subsystem:"local.misaka.desktop-pet",category:"playback")
     private var library:Library!, reminders:Reminders!, studio:Studio?
     private var settings:NSWindow?, bubble:PetPanel?, bubbleTimer:Timer?
+    private var bubbleAnchor = BubbleAnchor()
+    private var bubbleTail: BubbleTail?
+    private var bubbleSize: CGSize?
     private var taskSubscription:AnyCancellable?
     private var hourlyMessage=""
     private let session = DesktopSession()
     private var companion: CompanionSchedule!
     private let speech = PetSpeech()
     private var occasion: CompanionOccasion?
-    private var lastLine = ""
+    private var book: DialogueBook!
+    private let words = BubbleWords()
+    private var clickRhythm = ClickRhythm()
+    private var pendingLine: (line:DialogueLine, source:PetSpeech.Source, readyAt:Double, silent:Bool)?
+    private var speakingMood: FaceMood?
+    private var leftDesktop: Date?, awayDuration: Double?
     private var lastChatSetting = true
     private var deferredSpeech = [PetTask]()
     private var shownTasks:[PetTask]=[]
@@ -37,6 +45,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             guard let resources=Bundle.main.resourceURL else {throw PetError("无法定位桌宠资源")}
             let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
             library=try Library(directory:support.appendingPathComponent("DeskMate"))
+            book = try DialogueBook(resources:resources)
             view=try PetView(character:Character(resources:resources))
             let panel=PetPanel(contentRect:NSRect(x:0,y:0,width:153,height:167),
                 styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
@@ -60,6 +69,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             panel.delegate=self
             NotificationCenter.default.addObserver(self,selector:#selector(screenLayoutChanged(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
             view.onAction = { [weak self] a in self?.play(a) }
+            view.onTap = { [weak self] in self?.desktopTap() }
             view.onMoved = { [weak self] in self?.savePosition() }
             view.onMenu = { [weak self] e in
                 guard let self else{return}
@@ -91,6 +101,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
                 if live != self.shownTasks {
                     let ids = Set(live.map(\.id))
                     self.speech.cancel { if case .task(let id) = $0 { return !ids.contains(id) }; return false }
+                    self.words.tasks = self.words.tasks.filter { ids.contains($0.key) }
                     self.deferredSpeech.removeAll { !ids.contains($0.id) }
                     self.shownTasks=live
                     self.renderBubble()
@@ -101,6 +112,12 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
                                           firstBoot:boot != nil && defaults.string(forKey:"welcomedBoot") != boot)
             lastChatSetting = library.chatter
             library.onCompanionChange = { [weak self] in self?.companionSettingsChanged() }
+            speech.progressed = { [weak self] source,text in self?.words.update(source,text:text) }
+            speech.completed = { [weak self] source in
+                guard let self else { return }
+                if case .task(let id) = source { self.words.tasks.removeValue(forKey:id) }
+                else { self.armBubbleTimer(seconds:2) }
+            }
             speech.unavailable = { [weak self] in self?.log.error("中文系统语音暂不可用，保留气泡提醒") }
             session.changed = { [weak self] available,greet in self?.sessionChanged(available,greetOnReturn:greet) }
             reminders.wake()
@@ -127,12 +144,13 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         let previous=view.player.action
         if companion != nil {
             checkCompanion(at:now)
+            speech.tick(at:now)
             view.mouthOpening = speech.opening
-            view.conversationMood = occasion == nil ? nil : .smile
+            view.conversationMood = speakingMood
         }
         view.tick(now)
         if settings?.isVisible == true,studio?.tab == 0 {studio?.preview?.tick(now)}
-        if bubble?.isVisible == true {placeBubble()}
+        if bubbleSize != nil {placeBubble()}
         if previous != nil && view.player.action == nil { item.button?.toolTip="Misaka" }
         if now >= nextAutoAction, view.player.action == nil, view.animated {
             nextAutoAction=now+15
@@ -143,6 +161,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     }
     private func play(_ action:PetAction, repeating:Bool=false) {
         guard view.animated, repeating || !view.player.repeating else{return}
+        if occasion == .click { clearTransient() }
         let now=ProcessInfo.processInfo.systemUptime
         nextAutoAction=now+15;lastAction=action
         view.play(action,at:now,repeating:repeating)
@@ -207,6 +226,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         if studio?.draft.id==profile.id {studio?.draft.pinnedAction=key}
     }
     @objc private func resumeAutomatic(){
+        if occasion == .click { clearTransient() }
         savePin(nil)
         let now=ProcessInfo.processInfo.systemUptime
         view.player.returnToIdle(at:now);nextAutoAction=now+15
@@ -222,6 +242,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         apply(p,model:model)
     }
     private func apply(_ p:Profile,model:ImportedModel?) {
+        if occasion == .click { clearTransient() }
         view.show(model,profile:p);library.save(p);library.select(p.id)
         if let key=p.pinnedAction,let action=PetAction(rawValue:key),view.animated {
             play(action,repeating:true)
@@ -274,13 +295,16 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private func sessionChanged(_ available: Bool, greetOnReturn: Bool) {
         companion.session(available,now:ProcessInfo.processInfo.systemUptime,greetOnReturn:greetOnReturn)
         if available {
+            awayDuration = leftDesktop.map { max(0,Date().timeIntervalSince($0)) }; leftDesktop = nil
             let waiting = deferredSpeech
             deferredSpeech.removeAll()
             speakTasks(waiting)
             if !shownTasks.isEmpty { renderBubble() }
         } else {
+            leftDesktop = Date()
+            words.tasks.removeAll()
             speech.cancel { _ in true }
-            if occasion != nil { clearTransient() }
+            if !hourlyMessage.isEmpty { clearTransient() }
         }
     }
     private func companionSettingsChanged() {
@@ -289,8 +313,14 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             lastChatSetting = library.chatter
             companion.resetChat(now:now)
         }
-        if !library.readAloud { speech.cancel { _ in true }; deferredSpeech.removeAll() }
-        if let occasion, !(occasion == .chat ? library.chatter : library.greetings) { clearTransient() }
+        if !library.readAloud { speech.mute() }
+        if let occasion {
+            switch occasion {
+            case .click where !library.clickReplies, .chat where !library.chatter,
+                 .boot where !library.greetings, .unlock where !library.greetings: clearTransient()
+            default: break
+            }
+        }
         checkCompanion(at:now)
     }
     private func checkCompanion(at now: Double) {
@@ -300,39 +330,75 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         let busy = !shownTasks.isEmpty || !hourlyMessage.isEmpty
         guard let kind = companion.take(now:now,greetings:library.greetings,chat:library.chatter,busy:busy) else { return }
         if kind == .boot, let boot = DesktopSession.bootID { defaults.set(boot,forKey:"welcomedBoot") }
-        let lines = kind.lines.filter { $0 != lastLine }
-        let text = lines.randomElement() ?? kind.lines[0]
-        lastLine = text
+        if let line = selectLine(kind) { showLine(line,occasion:kind) }
+    }
+    private func selectLine(_ kind: CompanionOccasion, action: PetAction? = nil, pinned: Bool = false, rapid: Bool = false) -> DialogueLine? {
+        book.pick(kind,action:action,pinned:pinned,rapid:rapid,hour:Calendar.current.component(.hour,from:Date()),away:awayDuration)
+    }
+    private func desktopTap() {
+        guard library.clickReplies else { view.randomAction(); return }
+        guard session.available, shownTasks.isEmpty, hourlyMessage.isEmpty || occasion != nil else { return }
+        let response = clickRhythm.tap(at:ProcessInfo.processInfo.systemUptime)
+        guard response != .quiet else { return }
+        let rapid = response == .rapid, pinned = view.player.repeating
+        if occasion != nil { clearTransient() }
+        let hasSlot = view.animated && !view.slots.isEmpty
+        if !rapid && !pinned && hasSlot { view.randomAction() }
+        let action = (pinned || hasSlot) ? view.player.action : nil
+        if let line = selectLine(.click,action:action,pinned:pinned,rapid:rapid) {
+            let cue = line.group.clipCues?[line.text].map { view.player.entryDuration + $0 } ?? line.group.delay ?? 0
+            showLine(line,occasion:.click,delay:pinned || rapid ? 0 : cue,silent:rapid)
+        }
+    }
+    private func showLine(_ line: DialogueLine, occasion kind: CompanionOccasion, delay: Double = 0, silent: Bool = false) {
         occasion = kind
-        setTransient(text)
+        let source: PetSpeech.Source = kind == .click ? .click : (kind == .chat ? .chat : .welcome)
+        pendingLine = (line,source,ProcessInfo.processInfo.systemUptime+delay,silent)
+        words.message = ""
+        setTransient(line.text)
         renderBubble()
-        if library.readAloud { speech.enqueue(text,from:kind == .chat ? .chat : .welcome) }
     }
     private func speakTasks(_ tasks: [PetTask]) {
-        guard library.readAloud else { return }
         if !session.available { deferredSpeech.append(contentsOf:tasks); return }
-        for task in tasks { speech.enqueue("叮，你的待办到啦！"+task.title,from:.task(task.id)) }
+        for task in tasks {
+            words.tasks[task.id] = ""
+            speech.enqueue(PetSpeech.taskIntro+task.title,from:.task(task.id),audible:library.readAloud)
+        }
     }
     private func clearTransient() {
-        if occasion != nil { speech.cancel { $0 == .welcome || $0 == .chat } }
+        speech.cancel { if case .task = $0 { return false }; return true }
+        pendingLine = nil; speakingMood = nil; words.message = nil
         occasion = nil
         bubbleTimer?.invalidate()
         bubbleTimer = nil
         hourlyMessage = ""
         renderBubble()
     }
-    private func setTransient(_ text: String) {
-        hourlyMessage = text
+    private func armBubbleTimer(seconds: Double) {
         bubbleTimer?.invalidate()
-        let timer = Timer(timeInterval:occasion == nil ? 8 : 12,repeats:false) { [weak self] _ in self?.clearTransient() }
+        let timer = Timer(timeInterval:seconds,repeats:false) { [weak self] _ in self?.clearTransient() }
         RunLoop.main.add(timer,forMode:.common)
         bubbleTimer = timer
     }
+    private func setTransient(_ text: String) {
+        hourlyMessage = text
+        armBubbleTimer(seconds:8)
+    }
     private func showBubble(_ tasks:[PetTask],_ message:String){
         if occasion != nil { clearTransient() }
+        speech.cancel { $0 == .hourly }
+        words.message = nil
+        if !hourlyMessage.isEmpty { armBubbleTimer(seconds:8) }
         let fresh = tasks.filter { t in !shownTasks.contains(where:{$0.id == t.id}) }
         shownTasks.append(contentsOf:fresh)
-        if !message.isEmpty { setTransient(message) }
+        if !message.isEmpty {
+            setTransient(message)
+            if shownTasks.isEmpty && session.available {
+                words.message = ""
+                bubbleTimer?.invalidate()
+                speech.enqueue(message,from:.hourly,audible:false)
+            }
+        }
         renderBubble()
         speakTasks(fresh)
         if let action=activeProfile.reminderAction {play(action)}
@@ -343,27 +409,68 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             let b=PetPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             b.backgroundColor = .clear;b.isOpaque=false;b.hasShadow=false;b.hidesOnDeactivate=false
             b.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle];b.level = .floating
-            panel.addChildWindow(b,ordered:.above);bubble=b
+            panel.addChildWindow(b,ordered:.below);bubble=b
         }
-        let content=BubbleContent(tasks:shownTasks,message:hourlyMessage,act:{[weak self] task,done in
-            self?.library.respond(to:task,complete:done)
-        },close:{[weak self] in self?.closeBubble()})
-        let extra=hourlyMessage.isEmpty ? 0:60
-        bubble?.setContentSize(NSSize(width:232,height:shownTasks.isEmpty ? 104:min(295,65+extra+shownTasks.count*72)))
-        bubble?.contentView=NSHostingView(rootView:content);placeBubble();bubble?.orderFrontRegardless()
+        bubbleSize = BubbleContent.size(tasks:shownTasks,message:hourlyMessage,compact:occasion != nil)
+        bubbleTail = nil
+        placeBubble()
     }
     private func closeBubble(){
         speech.cancel { _ in true }
         deferredSpeech.removeAll()
+        pendingLine = nil; speakingMood = nil; words.message = nil; words.tasks.removeAll()
+        bubbleAnchor = BubbleAnchor()
+        bubbleSize = nil
+        bubbleTail = nil
         occasion = nil
         bubbleTimer?.invalidate();bubbleTimer=nil;hourlyMessage="";shownTasks=[];bubble?.orderOut(nil)
     }
     private func placeBubble(){
-        guard let b=bubble,let screen=panel.screen?.visibleFrame else{return}
-        let head=panel.convertPoint(toScreen:view.convert(view.headPoint,to:nil))
-        let size=b.frame.size
-        let pos=NSPoint(x:min(screen.maxX-size.width,max(screen.minX,head.x-size.width/2)),y:min(screen.maxY-size.height,max(screen.minY,head.y+12)))
-        if b.frame.origin != pos {b.setFrameOrigin(pos)}
+        guard let b = bubble, let size = bubbleSize, let screen = panel.screen?.visibleFrame else { return }
+        if let pendingLine, ProcessInfo.processInfo.systemUptime < pendingLine.readyAt {
+            if b.isVisible { b.orderOut(nil) }
+            return
+        }
+        let petFrame = panel.frame
+        let compact = occasion != nil
+        let placement = bubbleAnchor.resolve(pet:petFrame,screen:screen,size:size) {
+            let head = panel.convertPoint(toScreen:view.convert(view.headPoint,to:nil))
+            let character = view.player.character
+            // Keep task buttons outside the pet's interactive window. Compact clouds
+            // can sit closer to the face, behind any hand that subsequently moves.
+            let obstacles: [CGRect]? = compact && view.imported == nil ? character.silhouette.projected(
+                joints:character.bones+[character.eyes],camera:view.cameraNode,bounds:view.bounds,flipped:view.isFlipped
+            ).map { panel.convertToScreen(view.convert($0,to:nil)) } : nil
+            func fit(_ size: CGSize) -> BubblePlacement? {
+                BubblePlacement.fit(size:size,pet:petFrame,head:head,screen:screen,obstacles:obstacles)
+            }
+            let smaller = CGSize(width:min(size.width,218),height:min(size.height,164))
+            return fit(size) ?? (compact ? nil : fit(smaller))
+        }
+        guard let placement else {
+            if b.isVisible { b.orderOut(nil) }
+            return
+        }
+        if b.frame != placement.frame { b.setFrame(placement.frame,display:false) }
+        if bubbleTail != placement.tail {
+            let content = BubbleContent(tasks:shownTasks,message:hourlyMessage,tail:placement.tail,compact:compact,words:words,
+                act:{ [weak self] task, done in self?.library.respond(to:task,complete:done) },
+                close:{ [weak self] in self?.closeBubble() })
+            let host = NSHostingView(rootView:content)
+            host.sizingOptions = []
+            host.frame = CGRect(origin:.zero,size:placement.frame.size)
+            b.contentView = host
+            bubbleTail = placement.tail
+        }
+        if !b.isVisible { b.order(.below,relativeTo:panel.windowNumber) }
+        if let pending = pendingLine {
+            pendingLine = nil
+            bubbleTimer?.invalidate(); bubbleTimer = nil
+            speakingMood = FaceMood(rawValue:pending.line.group.mood)
+            book.displayed(pending.line)
+            speech.enqueue(pending.line.spoken,from:pending.source,key:pending.line.id,
+                           audible:library.readAloud && !pending.silent)
+        }
     }
     @objc private func shuffle(){view.randomAction()}
     @objc private func resetCamera(){view.resetView()}
@@ -400,7 +507,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         let y=min(bounds.maxY-height,max(bounds.minY,old.minY))
         let frame=NSRect(x:round(x),y:round(y),width:width,height:height)
         if panel.frame != frame {panel.setFrame(frame,display:true)}
-        if bubble?.isVisible==true {placeBubble()}
+        if bubbleSize != nil {placeBubble()}
     }
     private func placeWindow(restore:Bool) {
         let size=panel.frame.size

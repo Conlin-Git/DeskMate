@@ -66,16 +66,3 @@ final class Reminders:NSObject,UNUserNotificationCenterDelegate {
         schedule()
     }
 }
-struct BubbleContent:View {
-    let tasks:[PetTask], message:String,act:(PetTask,Bool)->Void,close:()->Void
-    var body:some View {
-        VStack(alignment:.leading,spacing:6) {
-            HStack {Text(tasks.isEmpty ? "Misaka" : "待办提醒").font(.caption.bold());Spacer();Button(action:close){Image(systemName:"xmark")}.buttonStyle(.plain)}
-            if !message.isEmpty {Text(message).lineLimit(4)}
-            if !tasks.isEmpty {ScrollView {VStack(alignment:.leading,spacing:7) {ForEach(tasks){t in
-                Text(t.title).fixedSize(horizontal:false,vertical:true)
-                HStack {Button("完成"){act(t,true)};Button("10 分钟后"){act(t,false)}}.controlSize(.small)
-            }}}}
-        }.padding(12).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).background(.regularMaterial,in:RoundedRectangle(cornerRadius:14))
-    }
-}

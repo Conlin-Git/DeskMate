@@ -21,7 +21,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='美琴会眨眼、微笑和生气，朗读待办时嘴巴随语音开合。新增开机登录、解锁欢迎语和每 15 分钟的日常唠嗑，可在通用设置中分别关闭欢迎语、闲聊和朗读。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='内置 148 句本地话术，32 个动作都有专属回应。台词逐字显示，口型随字音开合，静音也能讲话。云朵气泡固定在脸旁，拖动桌宠到屏幕边缘时自动避让。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})

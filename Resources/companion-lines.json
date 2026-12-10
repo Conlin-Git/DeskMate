@@ -1,0 +1,601 @@
+[
+  {
+    "id": "boot.any",
+    "scene": "boot",
+    "mood": "smile",
+    "lines": [
+      "嗨，我来报到啦！",
+      "桌面集合，击个掌？",
+      "今天也给你留了座。",
+      "硬币带好了，出发！",
+      "你按开机，我按加油！",
+      "让我看看，谁来啦？"
+    ]
+  },
+  {
+    "id": "boot.morning",
+    "scene": "boot",
+    "mood": "smile",
+    "lines": [
+      "早呀，头发睡翘了吗？",
+      "早班搭子就位！",
+      "早安，窗外亮了吗？"
+    ],
+    "period": "morning"
+  },
+  {
+    "id": "boot.evening",
+    "scene": "boot",
+    "mood": "smile",
+    "lines": [
+      "晚班搭子也到啦。",
+      "灯亮啦，晚上好呀！",
+      "今晚也一起坐坐？"
+    ],
+    "period": "evening"
+  },
+  {
+    "id": "unlock.any",
+    "scene": "unlock",
+    "mood": "smile",
+    "lines": [
+      "哎，回来得正好！",
+      "看到你啦，嘿嘿。",
+      "给你留着座呢。",
+      "欢迎回来，碰个拳？",
+      "哈，等到你啦！",
+      "门开啦，是你呀。"
+    ]
+  },
+  {
+    "id": "unlock.short",
+    "scene": "unlock",
+    "mood": "smile",
+    "lines": [
+      "咦，这么快呀？",
+      "我刚眨了下眼！",
+      "硬币还没落地呢。",
+      "欸，你没走远呀？",
+      "这次算闪现！",
+      "我都没来得及挥手。"
+    ],
+    "away": "short"
+  },
+  {
+    "id": "unlock.long",
+    "scene": "unlock",
+    "mood": "smile",
+    "lines": [
+      "回来啦，刚好想你了。",
+      "好久不见，借个击掌？",
+      "位子还给你留着呢！",
+      "伸个懒腰再开工？",
+      "桌面小队又齐啦。",
+      "我守岗，你接班！"
+    ],
+    "away": "long"
+  },
+  {
+    "id": "unlock.morning",
+    "scene": "unlock",
+    "mood": "smile",
+    "lines": [
+      "早呀，又碰头啦。",
+      "上午好，醒醒神？",
+      "来啦，给你打个气！"
+    ],
+    "period": "morning"
+  },
+  {
+    "id": "unlock.evening",
+    "scene": "unlock",
+    "mood": "smile",
+    "lines": [
+      "晚上好，坐我旁边吧。",
+      "晚风都等到你啦。",
+      "夜班碰头，轻轻击掌。"
+    ],
+    "period": "evening"
+  },
+  {
+    "id": "chat.water",
+    "scene": "chat",
+    "mood": "smile",
+    "lines": [
+      "咕噜，轮到你啦！",
+      "Misaka提醒您：水杯等你好久啦！",
+      "陪我喝一口水嘛。",
+      "杯子空了吗？",
+      "喝口水，碰个杯！"
+    ],
+    "topic": "water"
+  },
+  {
+    "id": "chat.walk",
+    "scene": "chat",
+    "mood": "smile",
+    "lines": [
+      "陪我起来走两步？",
+      "Misaka提醒您：去门口溜一圈嘛。",
+      "脚尖动一动，出发！",
+      "起来走走嘛～",
+      "这次散步你带路！"
+    ],
+    "topic": "walk"
+  },
+  {
+    "id": "chat.eyes",
+    "scene": "chat",
+    "mood": "smile",
+    "lines": [
+      "找找窗外最远的树？",
+      "眨眨眼，偷个小懒！",
+      "眼睛也想放个风。",
+      "看看天，什么颜色？"
+    ],
+    "topic": "eyes"
+  },
+  {
+    "id": "chat.stretch",
+    "scene": "chat",
+    "mood": "smile",
+    "lines": [
+      "肩膀放松点嘛～",
+      "Misaka提醒您：陪我伸个懒腰？",
+      "手举高，够到云啦！",
+      "坐久啦，活动一下？"
+    ],
+    "topic": "stretch"
+  },
+  {
+    "id": "chat.play",
+    "scene": "chat",
+    "mood": "smile",
+    "lines": [
+      "猜猜硬币在哪只手？",
+      "嘘，硬币在打盹。",
+      "今天的云像小猫。",
+      "我刚接住了，帅吧？",
+      "这块桌角归我啦！"
+    ],
+    "topic": "play"
+  },
+  {
+    "id": "chat.company",
+    "scene": "chat",
+    "mood": "smile",
+    "lines": [
+      "忙你的，我在呢。",
+      "借你一点点好运！",
+      "今天给自己几颗星？",
+      "要不要偷偷歇一下？",
+      "击个掌，继续呀！"
+    ],
+    "topic": "company"
+  },
+  {
+    "id": "click.CoinToss",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "猜猜，哪一面？",
+      "接住啦，看清没？",
+      "硬币上天喽！",
+      "先猜再偷看哦！"
+    ],
+    "action": "CoinToss",
+    "delay": 0.42,
+    "clipCues": {
+      "猜猜，哪一面？": 0.08,
+      "接住啦，看清没？": 1.46,
+      "硬币上天喽！": 0.48,
+      "先猜再偷看哦！": 0
+    }
+  },
+  {
+    "id": "click.Waving",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "这边这边！",
+      "嘿，看到你啦！",
+      "手举高，你好呀！",
+      "隔空击个掌？"
+    ],
+    "action": "Waving",
+    "delay": 0.38,
+    "clipCues": {
+      "这边这边！": 0.08,
+      "嘿，看到你啦！": 0.18,
+      "手举高，你好呀！": 0.28,
+      "隔空击个掌？": 0.12
+    }
+  },
+  {
+    "id": "click.CrossPeace",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "来，笑一个！",
+      "耶，镜头在这边！",
+      "这张拍好看点嘛。",
+      "三、二、一，耶！"
+    ],
+    "action": "CrossPeace",
+    "delay": 0.62,
+    "clipCues": {
+      "来，笑一个！": 0.03,
+      "耶，镜头在这边！": 0.12,
+      "这张拍好看点嘛。": 0.25,
+      "三、二、一，耶！": 0.02
+    }
+  },
+  {
+    "id": "click.HairBrush",
+    "scene": "click",
+    "mood": "neutral",
+    "lines": [
+      "头发翘起来了吗？",
+      "这缕头发不听话。",
+      "好啦，整齐了。",
+      "别笑，风吹的嘛。"
+    ],
+    "action": "HairBrush",
+    "delay": 0.5,
+    "clipCues": {
+      "头发翘起来了吗？": 0.46,
+      "这缕头发不听话。": 0.58,
+      "好啦，整齐了。": 2.05,
+      "别笑，风吹的嘛。": 0.55
+    }
+  },
+  {
+    "id": "click.Annoyed",
+    "scene": "click",
+    "mood": "angry",
+    "lines": [
+      "才没有呢。",
+      "哼，我可听见了。",
+      "不许偷笑哦。",
+      "唔，这次不算！"
+    ],
+    "action": "Annoyed",
+    "delay": 0.32,
+    "clipCues": {
+      "才没有呢。": 0.08,
+      "哼，我可听见了。": 0.2,
+      "不许偷笑哦。": 0.34,
+      "唔，这次不算！": 0.12
+    }
+  },
+  {
+    "id": "click.CoinFlick",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "看我的指尖！",
+      "嗖，硬币出发！"
+    ],
+    "action": "CoinFlick",
+    "delay": 0.32
+  },
+  {
+    "id": "click.Run",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "追得上我吗？",
+      "小跑两步，走！"
+    ],
+    "action": "Run",
+    "delay": 0.32
+  },
+  {
+    "id": "click.SideSit",
+    "scene": "click",
+    "mood": "neutral",
+    "lines": [
+      "坐这儿歇会儿。",
+      "边上给你留个座。"
+    ],
+    "action": "SideSit",
+    "delay": 0.85
+  },
+  {
+    "id": "click.Jump",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "跳起来啦！",
+      "看我蹦多高！"
+    ],
+    "action": "Jump",
+    "delay": 0.26
+  },
+  {
+    "id": "click.Clap",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "掌声给你！",
+      "拍拍手，真棒！"
+    ],
+    "action": "Clap",
+    "delay": 0.35
+  },
+  {
+    "id": "click.VendingKick",
+    "scene": "click",
+    "mood": "angry",
+    "lines": [
+      "就踢一下下！",
+      "哼，看我的！"
+    ],
+    "action": "VendingKick",
+    "delay": 0.32
+  },
+  {
+    "id": "click.Breathing_Idle",
+    "scene": "click",
+    "mood": "neutral",
+    "lines": [
+      "吸气，再呼气。",
+      "嘘，一起慢慢呼吸。"
+    ],
+    "action": "Breathing_Idle",
+    "delay": 0.24
+  },
+  {
+    "id": "click.Agreeing",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "嗯嗯，我也这么想！",
+      "这个我赞成！"
+    ],
+    "action": "Agreeing",
+    "delay": 0.35
+  },
+  {
+    "id": "click.Arm_Stretching",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "手臂伸直啦！",
+      "跟我一起拉伸？"
+    ],
+    "action": "Arm_Stretching",
+    "delay": 0.46
+  },
+  {
+    "id": "click.Catwalk_Walk",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "一步，两步，看我走！",
+      "桌边也是小秀场。"
+    ],
+    "action": "Catwalk_Walk",
+    "delay": 0.4
+  },
+  {
+    "id": "click.Pointing_Forward",
+    "scene": "click",
+    "mood": "neutral",
+    "lines": [
+      "快看，那边！",
+      "顺着我的手看！"
+    ],
+    "action": "Pointing_Forward",
+    "delay": 0.4
+  },
+  {
+    "id": "click.Standing_Thumbs_Up",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "这个赞给你！",
+      "你可真行呀！"
+    ],
+    "action": "Standing_Thumbs_Up",
+    "delay": 0.4
+  },
+  {
+    "id": "click.Cheering",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "好耶，太棒啦！",
+      "欢呼声再大点！"
+    ],
+    "action": "Cheering",
+    "delay": 0.32
+  },
+  {
+    "id": "click.Bashful",
+    "scene": "click",
+    "mood": "neutral",
+    "lines": [
+      "别盯着我啦。",
+      "夸得我都害羞了。"
+    ],
+    "action": "Bashful",
+    "delay": 0.42
+  },
+  {
+    "id": "click.Pouting",
+    "scene": "click",
+    "mood": "angry",
+    "lines": [
+      "哼，嘴都噘起来了。",
+      "让我嘟囔一下嘛。"
+    ],
+    "action": "Pouting",
+    "delay": 0.35
+  },
+  {
+    "id": "click.Being_Cocky",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "嘿，我厉害吧？",
+      "这局让我得意一下！"
+    ],
+    "action": "Being_Cocky",
+    "delay": 0.36
+  },
+  {
+    "id": "click.Cocky_Head_Turn",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "回头率怎么样？",
+      "偷看被我抓到啦！"
+    ],
+    "action": "Cocky_Head_Turn",
+    "delay": 0.4
+  },
+  {
+    "id": "click.Air_Squat",
+    "scene": "click",
+    "mood": "neutral",
+    "lines": [
+      "蹲一下，数到三！",
+      "要不要一起练腿？"
+    ],
+    "action": "Air_Squat",
+    "delay": 0.48
+  },
+  {
+    "id": "click.Chicken_Dance",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "啾，跟上拍子！",
+      "小鸡步，学会没？"
+    ],
+    "action": "Chicken_Dance",
+    "delay": 0.35
+  },
+  {
+    "id": "click.Belly_Dance",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "腰跟着节奏晃！",
+      "看我转个小弯！"
+    ],
+    "action": "Belly_Dance",
+    "delay": 0.38
+  },
+  {
+    "id": "click.Bboy_Hip_Hop_Move",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "踩点啦，看脚下！",
+      "街舞时间到！"
+    ],
+    "action": "Bboy_Hip_Hop_Move",
+    "delay": 0.35
+  },
+  {
+    "id": "click.Arms_Hip_Hop_Dance",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "手臂跟着节拍摆！",
+      "一起摇两下嘛！"
+    ],
+    "action": "Arms_Hip_Hop_Dance",
+    "delay": 0.38
+  },
+  {
+    "id": "click.Catwalk_Idle",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "定格，这个角度！",
+      "站姿打几分？"
+    ],
+    "action": "Catwalk_Idle",
+    "delay": 0.38
+  },
+  {
+    "id": "click.Crouch_Idle_02_Looking_Around",
+    "scene": "click",
+    "mood": "neutral",
+    "lines": [
+      "蹲低一点，找找看。",
+      "咦，这边有动静？"
+    ],
+    "action": "Crouch_Idle_02_Looking_Around",
+    "delay": 0.55
+  },
+  {
+    "id": "click.Standing_Clap",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "这波得鼓掌！",
+      "掌声再响一点！"
+    ],
+    "action": "Standing_Clap",
+    "delay": 0.38
+  },
+  {
+    "id": "click.Throwing_Dice",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "掷个六，好不好？",
+      "猜猜几点！"
+    ],
+    "action": "Throwing_Dice",
+    "delay": 0.4
+  },
+  {
+    "id": "click.Arm_Gesture",
+    "scene": "click",
+    "mood": "neutral",
+    "lines": [
+      "看我的手势！",
+      "往这边瞧瞧。"
+    ],
+    "action": "Arm_Gesture",
+    "delay": 0.42
+  },
+  {
+    "id": "click.any",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "嗯？找我呀？",
+      "点到我啦。",
+      "我在这儿呢！",
+      "你说，我听着。"
+    ]
+  },
+  {
+    "id": "click.repeat",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "好啦好啦，我听着呢！",
+      "别戳啦，好痒！",
+      "叮，收到三连击！",
+      "轻一点嘛～"
+    ]
+  },
+  {
+    "id": "click.heldPeace",
+    "scene": "click",
+    "mood": "smile",
+    "lines": [
+      "拍好了没呀？",
+      "耶还举着呢！"
+    ],
+    "action": "CrossPeace",
+    "pinned": true
+  }
+]

@@ -213,7 +213,12 @@ do {
     try check(lib.tasks.first(where:{$0.id==edit.id})!.done,"过期按钮不能重新打开已完成待办")
     lib.set(edit,delete:true)
     try check(!lib.saveEdit(edit,original:simultaneous),"已删除待办不会被旧编辑器恢复")
+    try checkBubblePlacement()
     try checkCompanion(lib,defaults:prefs)
     print("第四阶段通过：开机、解锁、睡眠、闲聊计时、待办优先和开关持久化。")
+    view.show(nil,profile:.original)
+    try checkTapEntry(view)
+    try checkDialogue(resources:Bundle.main.resourceURL!,defaults:prefs)
+    print("第五阶段通过：32 个动作匹配、话术去重、连点、文字口型、静音逐字与提醒打断。")
     print("PASS")
 } catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}
