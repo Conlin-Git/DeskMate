@@ -106,6 +106,26 @@ final class Library:ObservableObject {
             }
         }
     }
+    func saveEdit(_ edit:PetTask, original:PetTask?) -> Bool {
+        guard let original else {return set(edit)}
+        guard var current=tasks.first(where:{$0.id == original.id}) else {
+            error="这条待办已被删除";return false
+        }
+        current.title=edit.title
+        if edit.due != original.due && edit.due != current.due {
+            current.due=edit.due
+            current.delivered=false
+        }
+        return set(current)
+    }
+    func respond(to reminder:PetTask, complete:Bool) {
+        guard var current=tasks.first(where:{$0.id==reminder.id}),
+              current.delivered, !current.done, current.due==reminder.due else {return}
+        current.done=complete
+        current.delivered=false
+        if !complete {current.due=Date().addingTimeInterval(600)}
+        set(current)
+    }
     @discardableResult func set(_ task:PetTask,delete:Bool=false)->Bool {
         do {
             try database.set(task,delete:delete)

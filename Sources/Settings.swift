@@ -144,11 +144,12 @@ private struct TasksView:View {
             Toggle("每小时整点提醒",isOn:$library.hourly)
             TextField("整点提醒文案",text:$library.hourlyText).textFieldStyle(.roundedBorder).disabled(!library.hourly)
             Button("允许退出后使用系统通知…",action:notify)
-        }.padding(18).sheet(item:$edit){t in TaskEditor(library:library,task:t)}
+        }.padding(18).sheet(item:$edit){t in TaskEditor(library:library,original:library.tasks.first(where:{$0.id==t.id}),task:t)}
     }
 }
 private struct TaskEditor:View {
     let library:Library
+    @State var original:PetTask?
     @State var task:PetTask
     @Environment(\.dismiss) var dismiss
     var body:some View {
@@ -157,7 +158,7 @@ private struct TaskEditor:View {
             TextField("待办内容",text:$task.title).textFieldStyle(.roundedBorder)
             Toggle("设置闹钟",isOn:Binding(get:{task.due != nil},set:{task.due=$0 ? Date().addingTimeInterval(3600):nil}))
             if task.due != nil {DatePicker("提醒时间",selection:Binding(get:{task.due ?? Date()},set:{task.due=$0}))}
-            HStack{Spacer();Button("取消"){dismiss()};Button("保存"){task.title=task.title.trimmingCharacters(in:.whitespacesAndNewlines);task.delivered=false;if library.set(task){dismiss()}}.disabled(task.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty).keyboardShortcut(.defaultAction)}
+            HStack{Spacer();Button("取消"){dismiss()};Button("保存"){task.title=task.title.trimmingCharacters(in:.whitespacesAndNewlines);if library.saveEdit(task,original:original){dismiss()}}.disabled(task.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty).keyboardShortcut(.defaultAction)}
         }.padding(20).frame(width:390)
     }
 }

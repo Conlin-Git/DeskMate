@@ -61,8 +61,8 @@ final class Reminders:NSObject,UNUserNotificationCenterDelegate {
         if (nextHour ?? .distantFuture)<=now {nextHour=Self.upcomingHour(now)}
         var delivered:[PetTask]=[]
         for var t in due {t.delivered=true;if library.set(t){delivered.append(t)}}
-        if !delivered.isEmpty {onFire?(delivered,"")}
-        else if hour && library.hourly && !library.hourlyText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {onFire?([],library.hourlyText)}
+        let message=hour && library.hourly ? library.hourlyText.trimmingCharacters(in:.whitespacesAndNewlines) : ""
+        if !delivered.isEmpty || !message.isEmpty {onFire?(delivered,message)}
         schedule()
     }
 }
@@ -71,8 +71,8 @@ struct BubbleContent:View {
     var body:some View {
         VStack(alignment:.leading,spacing:6) {
             HStack {Text(tasks.isEmpty ? "Misaka" : "待办提醒").font(.caption.bold());Spacer();Button(action:close){Image(systemName:"xmark")}.buttonStyle(.plain)}
-            if tasks.isEmpty {Text(message).lineLimit(4)}
-            else {ScrollView {VStack(alignment:.leading,spacing:7) {ForEach(tasks){t in
+            if !message.isEmpty {Text(message).lineLimit(4)}
+            if !tasks.isEmpty {ScrollView {VStack(alignment:.leading,spacing:7) {ForEach(tasks){t in
                 Text(t.title).fixedSize(horizontal:false,vertical:true)
                 HStack {Button("完成"){act(t,true)};Button("10 分钟后"){act(t,false)}}.controlSize(.small)
             }}}}

@@ -1,5 +1,6 @@
 import AppKit
 import SceneKit
+import Combine
 import OSLog
 import SwiftUI
 import Sparkle
@@ -19,6 +20,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
     private let log=Logger(subsystem:"local.misaka.desktop-pet",category:"playback")
     private var library:Library!, reminders:Reminders!, studio:Studio?
     private var settings:NSWindow?, bubble:PetPanel?, bubbleTimer:Timer?
+    private var taskSubscription:AnyCancellable?
+    private var hourlyMessage=""
     private var shownTasks:[PetTask]=[]
     private var updater:SPUStandardUpdaterController?
     private let resources=Bundle.main.resourceURL!
@@ -70,6 +73,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
             } else {
                 let clock=Timer(timeInterval:1.0/30,repeats:true){ [weak self] _ in self?.displayFrame() }
                 RunLoop.main.add(clock,forMode:.common);timer=clock
+            }
+            taskSubscription=library.$tasks.sink { [weak self] tasks in
+                guard let self, !self.shownTasks.isEmpty else {return}
+                let live=self.shownTasks.compactMap { shown in
+                    tasks.first { $0.id==shown.id && !$0.done && $0.delivered }
+                }
+                if live != self.shownTasks {self.shownTasks=live;self.renderBubble()}
             }
             reminders.wake()
             if let url=queuedURL {queuedURL=nil;handleActionURL(url)}
@@ -217,31 +227,38 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
         updater?.checkForUpdates(nil)
     }
     private func showBubble(_ tasks:[PetTask],_ message:String){
-        bubbleTimer?.invalidate()
-        if !tasks.isEmpty {
-            shownTasks.removeAll{t in !library.tasks.contains(where:{$0.id==t.id && !$0.done && $0.delivered})}
-            shownTasks.append(contentsOf:tasks.filter{t in !shownTasks.contains(where:{$0.id==t.id})})
-        } else if !shownTasks.isEmpty {return}
+        shownTasks.append(contentsOf:tasks.filter{t in !shownTasks.contains(where:{$0.id==t.id})})
+        if !message.isEmpty {
+            hourlyMessage=message
+            bubbleTimer?.invalidate()
+            let timer=Timer(timeInterval:8,repeats:false){ [weak self] _ in
+                self?.hourlyMessage=""
+                self?.renderBubble()
+            }
+            RunLoop.main.add(timer,forMode:.common)
+            bubbleTimer=timer
+        }
+        renderBubble()
+        if view.slots.indices.contains(activeProfile.reminder){play(view.slots[activeProfile.reminder])}
+    }
+    private func renderBubble(){
+        guard !shownTasks.isEmpty || !hourlyMessage.isEmpty else {closeBubble();return}
         if bubble==nil {
             let b=PetPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             b.backgroundColor = .clear;b.isOpaque=false;b.hasShadow=false;b.hidesOnDeactivate=false
             b.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle];b.level = .floating
             panel.addChildWindow(b,ordered:.above);bubble=b
         }
-        let content=BubbleContent(tasks:shownTasks,message:message,act:{[weak self] t,done in
-            guard let self,var task=self.library.tasks.first(where:{$0.id==t.id}) else{return}
-            task.done=done;task.delivered=false
-            if !done {task.due=Date().addingTimeInterval(600)}
-            guard self.library.set(task) else{return}
-            self.shownTasks.removeAll{$0.id==t.id}
-            if self.shownTasks.isEmpty {self.closeBubble()} else {self.showBubble(self.shownTasks,"")}
+        let content=BubbleContent(tasks:shownTasks,message:hourlyMessage,act:{[weak self] task,done in
+            self?.library.respond(to:task,complete:done)
         },close:{[weak self] in self?.closeBubble()})
-        bubble?.setContentSize(NSSize(width:232,height:shownTasks.isEmpty ? 88:min(235,65+shownTasks.count*72)))
+        let extra=hourlyMessage.isEmpty ? 0:60
+        bubble?.setContentSize(NSSize(width:232,height:shownTasks.isEmpty ? 104:min(295,65+extra+shownTasks.count*72)))
         bubble?.contentView=NSHostingView(rootView:content);placeBubble();bubble?.orderFrontRegardless()
-        if view.slots.indices.contains(activeProfile.reminder){play(view.slots[activeProfile.reminder])}
-        if shownTasks.isEmpty {bubbleTimer=Timer.scheduledTimer(withTimeInterval:8,repeats:false){[weak self] _ in self?.closeBubble()}}
     }
-    private func closeBubble(){bubbleTimer?.invalidate();shownTasks=[];bubble?.orderOut(nil)}
+    private func closeBubble(){
+        bubbleTimer?.invalidate();bubbleTimer=nil;hourlyMessage="";shownTasks=[];bubble?.orderOut(nil)
+    }
     private func placeBubble(){
         guard let b=bubble,let screen=panel.screen?.visibleFrame else{return}
         let head=panel.convertPoint(toScreen:view.convert(view.headPoint,to:nil))

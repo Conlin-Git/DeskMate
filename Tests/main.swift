@@ -109,5 +109,20 @@ do {
     lib.hourly=true;lib.hourlyText="抬头休息";reminder.fire(now:Reminders.upcomingHour(now)!)
     try check(events.count==3 && events.last?.count==0,"整点文案")
     print("第三阶段通过：SQLite 增改完成删除、合并补提醒、去重、推迟和整点。")
+    lib.hourly=false;lib.hourly=true
+    let hour=Reminders.upcomingHour(Date())!
+    let simultaneous=PetTask(title:"同时到点",due:hour)
+    var firedMessage=""
+    reminder.onFire={ tasks,message in events.append(tasks);firedMessage=message }
+    lib.set(simultaneous);reminder.fire(now:hour)
+    let delivered=lib.tasks.first(where:{$0.id==simultaneous.id})!
+    try check(events.last==[delivered] && firedMessage==lib.hourlyText,"整点与待办合并展示")
+    var edit=simultaneous;edit.title="修改标题"
+    try check(lib.saveEdit(edit,original:simultaneous),"保存编辑")
+    try check(lib.tasks.first(where:{$0.id==edit.id})!.delivered,"标题编辑保留已提醒状态")
+    lib.respond(to:delivered,complete:true);lib.respond(to:delivered,complete:false)
+    try check(lib.tasks.first(where:{$0.id==edit.id})!.done,"过期按钮不能重新打开已完成待办")
+    lib.set(edit,delete:true)
+    try check(!lib.saveEdit(edit,original:simultaneous),"已删除待办不会被旧编辑器恢复")
     print("PASS")
 } catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}
