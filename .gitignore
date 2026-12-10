@@ -4,4 +4,6 @@ __pycache__/
 /Assets/*
 !/Assets/catalog.json
 !/Assets/flick-secondary.json
+!/Assets/mixamo-dances.json
+!/Assets/dance-show.json
 !/Assets/MisakaModel.zip

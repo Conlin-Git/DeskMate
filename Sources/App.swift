@@ -85,7 +85,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             }
             view.onMenu = { [weak self] e in
                 guard let self else{return}
-                NSMenu.popUpContextMenu(self.makeMenu(),with:e,for:self.view)
+                NSMenu.popUpContextMenu(self.makePetMenu(),with:e,for:self.view)
             }
             item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
             guard let glyphURL=Bundle.main.url(forResource:"MisakaStatusTemplate",withExtension:"pdf"),
@@ -93,7 +93,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             image.size=NSSize(width:18,height:18)
             image.isTemplate=true
             image.accessibilityDescription="御坂美琴"
-            item.button?.image=image;item.button?.toolTip="Misaka";item.menu=makeMenu()
+            item.button?.image=image;item.button?.toolTip="Misaka";item.menu=makeStatusMenu()
             panel.orderFrontRegardless()
             nextAutoAction=ProcessInfo.processInfo.systemUptime+15
             if #available(macOS 14.0, *) {
@@ -153,6 +153,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     @objc private func displayFrame() {
         let now=ProcessInfo.processInfo.systemUptime
         let previous=view.player.action
+        let wasDancing=view.player.isDancing
         if companion != nil {
             checkCompanion(at:now)
             speech.tick(at:now)
@@ -160,9 +161,12 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             view.conversationMood = speakingMood
         }
         view.tick(now)
+        if wasDancing && !view.player.isDancing {nextAutoAction=now+15}
         if settings?.isVisible == true,studio?.tab == 0 {studio?.preview?.tick(now)}
         if bubbleSize != nil {placeBubble()}
-        if previous != nil && view.player.action == nil { item.button?.toolTip="Misaka" }
+        if previous != view.player.action {
+            item.button?.toolTip=view.player.action.map { "Misaka · "+$0.title } ?? "Misaka"
+        }
         if now >= nextAutoAction, view.player.action == nil, view.animated {
             nextAutoAction=now+15
             let alternatives=view.slots.filter{$0 != lastAction}
@@ -171,7 +175,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
 
     }
     private func play(_ action:PetAction, repeating:Bool=false) {
-        guard view.animated, repeating || !view.player.repeating else{return}
+        guard view.animated, repeating || (!view.player.repeating && !view.player.isDancing) else{return}
         if occasion == .click { clearTransient() }
         let now=ProcessInfo.processInfo.systemUptime
         nextAutoAction=now+15;lastAction=action
@@ -179,35 +183,50 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         log.notice("Playing \(action.rawValue, privacy: .public)")
         item?.button?.toolTip="Misaka · "+action.title
     }
-    private func makeMenu()->NSMenu {
+    private func addMenuItem(_ title:String,action:Selector,to menu:NSMenu) {
+        menu.addItem(withTitle:title,action:action,keyEquivalent:"").target=self
+    }
+    private func addDanceMenuItem(to menu:NSMenu) {
+        guard !PetAction.danceShow.isEmpty else {return}
+        addMenuItem("随机跳舞",action:#selector(toggleDancing),to:menu)
+    }
+    private func makePetMenu()->NSMenu {
+        let menu=NSMenu()
+        addDanceMenuItem(to:menu)
+        addMenuItem("恢复正面视角",action:#selector(resetCamera),to:menu)
+        return menu
+    }
+    private func makeStatusMenu()->NSMenu {
         let menu=NSMenu();menu.delegate=self
         let title=menu.addItem(withTitle:"Misaka",action:nil,keyEquivalent:"");title.tag=77
         menu.addItem(.separator())
         let auto=menu.addItem(withTitle:"自动 · 待机与随机动作",action:#selector(resumeAutomatic),keyEquivalent:"")
         auto.target=self;auto.tag=78
+        addDanceMenuItem(to:menu)
         var seen=Set<PetAction>()
         for a in view.slots where seen.insert(a).inserted {
             let row=menu.addItem(withTitle:a.title,action:#selector(choose(_:)),keyEquivalent:"")
             row.target=self;row.representedObject=a.rawValue
         }
         menu.addItem(.separator())
-        func entry(_ name:String,_ action:Selector) {let i=menu.addItem(withTitle:name,action:action,keyEquivalent:"");i.target=self}
-        entry("角色与动作…",#selector(openStudio));entry("待办提醒…",#selector(openTasks));entry("通用设置…",#selector(openGeneral))
+        addMenuItem("角色与动作…",action:#selector(openStudio),to:menu)
+        addMenuItem("待办提醒…",action:#selector(openTasks),to:menu)
+        addMenuItem("通用设置…",action:#selector(openGeneral),to:menu)
         menu.addItem(.separator())
-        entry("检查更新…",#selector(checkUpdates));entry("关于 Misaka",#selector(showAbout))
+        addMenuItem("检查更新…",action:#selector(checkUpdates),to:menu)
+        addMenuItem("关于 Misaka",action:#selector(showAbout),to:menu)
         menu.addItem(.separator())
         let random=menu.addItem(withTitle:"随机动作",action:#selector(shuffle),keyEquivalent:"");random.target=self;random.tag=79
-        let reset=menu.addItem(withTitle:"恢复正面视角",action:#selector(resetCamera),keyEquivalent:"");reset.target=self
-        let home=menu.addItem(withTitle:"移回屏幕右下角",action:#selector(moveHome),keyEquivalent:"");home.target=self
-        let help=menu.addItem(withTitle:"操作与动作指令…",action:#selector(showHelp),keyEquivalent:"");help.target=self
+        addMenuItem("移回屏幕右下角",action:#selector(moveHome),to:menu)
         menu.addItem(.separator())
         let quit=menu.addItem(withTitle:"退出桌宠",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q");quit.target=NSApp
         return menu
     }
     func menuNeedsUpdate(_ menu:NSMenu) {
         let active=view?.player.action
-        menu.item(withTag:78)?.state=view.player.repeating ? .off:.on
-        menu.item(withTag:77)?.title=active.map{(view.player.repeating ? "固定播放 · ":"正在播放 · ")+$0.title} ?? (activeProfile.name+" · 待机")
+        let mode = view.player.isDancing ? "随机跳舞" : (view.player.repeating ? "固定播放" : "正在播放")
+        menu.item(withTag:78)?.state=(view.player.repeating || view.player.isDancing) ? .off:.on
+        menu.item(withTag:77)?.title=active.map{mode+" · "+$0.title} ?? (activeProfile.name+" · 待机")
         for row in menu.items where row.representedObject != nil {
             row.isEnabled=view.animated
             row.state=(view.player.repeating && active?.rawValue == row.representedObject as? String) ? .on:.off
@@ -232,8 +251,25 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         view.player.returnToIdle(at:now);nextAutoAction=now+15
         item?.button?.toolTip="Misaka"
     }
+    @objc private func toggleDancing() {
+        guard view.animated else {return}
+        if view.player.isDancing {
+            resumeAutomatic()
+            return
+        }
+        if occasion == .click {clearTransient()}
+        view.startDancing(at:ProcessInfo.processInfo.systemUptime)
+        if view.player.isDancing, let action=view.player.action {
+            if activeProfile.pinnedAction != nil {savePin(nil)}
+            item?.button?.toolTip="Misaka · "+action.title
+        }
+    }
     func validateMenuItem(_ item:NSMenuItem)->Bool {
-        if item.tag==79 {return view.animated && !view.slots.isEmpty && !view.player.repeating}
+        if item.action == #selector(toggleDancing) {
+            item.title=view.player.isDancing ? "停止跳舞" : "随机跳舞"
+            return view.animated
+        }
+        if item.tag==79 {return view.animated && !view.slots.isEmpty && !view.player.repeating && !view.player.isDancing}
         if item.action == #selector(choose(_:)) {return view.animated}
         return true
     }
@@ -250,7 +286,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             let now=ProcessInfo.processInfo.systemUptime
             view.player.returnToIdle(at:now);nextAutoAction=now+15
         }
-        if item != nil {resizePet();item.menu=makeMenu()}
+        if item != nil {resizePet();item.menu=makeStatusMenu()}
     }
     private func openSettings(_ tab:Int) {
         if studio==nil || settings==nil {
@@ -258,7 +294,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             editor.onApply={ [weak self] p,model in self?.apply(p,model:model);self?.settings?.close() }
             let content=SettingsView(studio:editor,library:library,notify:{[weak self] in
                 self?.reminders.requestNotifications{[weak self] message in self?.library.error=message}
-            },update:{[weak self] in self?.checkUpdates()},about:{[weak self] in self?.showAbout()})
+            },update:{[weak self] in self?.checkUpdates()})
             let w=NSWindow(contentRect:NSRect(x:0,y:0,width:700,height:540),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
             w.title="Misaka";w.isReleasedWhenClosed=false;w.contentView=NSHostingView(rootView:content);w.center()
             studio=editor;settings=w;w.delegate=self
@@ -273,21 +309,18 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     @objc private func openStudio(){openSettings(0)}
     @objc private func openTasks(){openSettings(1)}
     @objc private func openGeneral(){openSettings(2)}
-    @objc private func showAbout(){
-        let author=NSMutableAttributedString(string:"Conlin · GitHub 主页")
-        author.addAttribute(.link,value:URL(string:"https://github.com/Conlin-Git")!,range:NSRange(location:0,length:author.length))
-        NSApp.activate(ignoringOtherApps:true)
-        NSApp.orderFrontStandardAboutPanel(options:[.applicationName:"Misaka",.credits:author,
-            NSApplication.AboutPanelOptionKey(rawValue:"Copyright"):"© 2026 Conlin · Mixamo 动作来源见使用说明"])
-    }
+    @objc private func showAbout(){openSettings(3)}
     func feedURLString(for updater:SPUUpdater)->String? {configuredFeed}
     private var configuredFeed:String? {
-        let custom=defaults.string(forKey:"updateFeed") ?? ""
-        return custom.isEmpty ? Bundle.main.object(forInfoDictionaryKey:"SUFeedURL") as? String:custom
+        let bundled=Bundle.main.object(forInfoDictionaryKey:"SUFeedURL") as? String
+        for candidate in [defaults.string(forKey:"updateFeed"),bundled].compactMap({$0}) {
+            if let url=URL(string:candidate),url.scheme?.lowercased()=="https",url.host != nil {return candidate}
+        }
+        return nil
     }
     @objc private func checkUpdates(){
-        guard let feed=configuredFeed, URL(string:feed)?.scheme=="https" else {
-            openGeneral();library.error="当前为本地发布。填入项目的 HTTPS appcast.xml 地址后，即可检查和安装签名更新。";return
+        guard configuredFeed != nil else {
+            showAbout();library.error="当前版本未配置更新服务。可前往项目页面查看最新版本。";return
         }
         if updater==nil {updater=SPUStandardUpdaterController(startingUpdater:true,updaterDelegate:self,userDriverDelegate:nil)}
         updater?.checkForUpdates(nil)
@@ -339,11 +372,11 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         guard session.available, shownTasks.isEmpty, hourlyMessage.isEmpty || occasion != nil else { return }
         let response = clickRhythm.tap(at:ProcessInfo.processInfo.systemUptime)
         guard response != .quiet else { return }
-        let rapid = response == .rapid, pinned = view.player.repeating
+        let rapid = response == .rapid, pinned = view.player.repeating, dancing = view.player.isDancing
         if occasion != nil { clearTransient() }
         let hasSlot = view.animated && !view.slots.isEmpty
-        if !rapid && !pinned && hasSlot { view.randomAction() }
-        let action = (pinned || hasSlot) ? view.player.action : nil
+        if !rapid && !pinned && !dancing && hasSlot { view.randomAction() }
+        let action = (pinned || dancing || hasSlot) ? view.player.action : nil
         if let line = selectLine(.click,action:action,pinned:pinned,rapid:rapid) {
             let cue = line.group.clipCues?[line.text].map { view.player.entryDuration + $0 } ?? line.group.delay ?? 0
             showLine(line,occasion:.click,delay:pinned || rapid ? 0 : cue)
@@ -473,9 +506,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     @objc private func shuffle(){view.randomAction()}
     @objc private func resetCamera(){view.resetView()}
     @objc private func moveHome(){placeWindow(restore:false);savePosition()}
-    @objc private func showHelp(){
-        if let url=Bundle.main.url(forResource:"使用说明",withExtension:"txt"){NSWorkspace.shared.open(url)}
-    }
     func windowDidChangeScreen(_ notification:Notification) {
         guard (notification.object as? NSWindow) === panel else { return }
         if view.movedWindow { resizeAfterDrag=true }

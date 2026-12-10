@@ -159,7 +159,13 @@ do {
     let model=try ImportedModel(directory:dirs[0])
     view.show(model,profile:.original)
     try check(model.canAnimate,"标准骨架自动映射")
-    try check(PetAction.allCases.count==32,"32 个动作")
+    try check(PetAction.allCases.count==32+PetAction.danceTitles.count,"内置动作和舞蹈目录各占一个入口")
+    if !PetAction.danceTitles.isEmpty {
+        let directory = Bundle.main.resourceURL!.appendingPathComponent("Dances")
+        let tracks = try FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:nil)
+            .filter { $0.pathExtension == "clip" }.map { $0.deletingPathExtension().lastPathComponent }
+        try check(Set(tracks) == Set(PetAction.danceTitles.keys),"舞蹈目录与安装包内曲目一一对应")
+    }
     for a in PetAction.allCases {
         try c.prepare(a)
         try check(c.duration(a)>0,a.title)
@@ -205,6 +211,43 @@ do {
     try check(cycle.action==nil && !cycle.repeating,"恢复待机")
     cycle.play(.jump,at:147);cycle.tick(160)
     try check(cycle.action==nil && !cycle.repeating,"自动与预览仍单次播放")
+    let dancePlayer=Player(c)
+    let danceShow=PetAction.danceShow
+    let originals=["Arms_Hip_Hop_Dance","Bboy_Hip_Hop_Move","Belly_Dance","Chicken_Dance"]
+    let danceKeys=danceShow.map(\.rawValue)
+    let expectedDances=Set(originals).union(PetAction.danceTitles.keys)
+    try check(danceKeys.count==expectedDances.count && Set(danceKeys)==expectedDances,"固定舞序覆盖内置舞蹈，每个只出现一次")
+    if !PetAction.danceTitles.isEmpty {
+        for sequence in [["Flair_2","Flair","Flair_3"], ["Headspin_Start","Head_Spinning","Headspin_End"],
+                         ["Breakdance_1990_2","Breakdance_1990_3","Breakdance_1990"],
+                         ["Thriller_Idle","Thriller_Part_1","Thriller_Part_2","Thriller_Part_3","Thriller_Part_4"]] {
+            guard let start=danceKeys.firstIndex(of:sequence[0]) else {throw PetError("缺少舞段 "+sequence[0])}
+            try check(Array(danceKeys.dropFirst(start).prefix(sequence.count))==sequence,"动作系列按起势到收势连播")
+        }
+    }
+    dancePlayer.play(.run,at:0,repeating:true)
+    var danceTime=1.0
+    dancePlayer.startDancing(at:danceTime)
+    try check(dancePlayer.action==danceShow.first && dancePlayer.isDancing,"跳舞可接管固定动作")
+    danceTime+=dancePlayer.entryDuration+c.duration(danceShow[0])+0.43
+    dancePlayer.tick(danceTime)
+    dancePlayer.returnToIdle(at:danceTime+0.01)
+    danceTime+=1
+    dancePlayer.tick(danceTime)
+    try check(!dancePlayer.isDancing && dancePlayer.action==nil,"停止跳舞后恢复待机")
+    dancePlayer.startDancing(at:danceTime)
+    for action in danceShow {
+        try check(dancePlayer.isDancing && !dancePlayer.repeating && dancePlayer.action==action,"按固定舞序播放 "+action.title)
+        danceTime+=dancePlayer.entryDuration+c.duration(action)+0.43
+        dancePlayer.tick(danceTime)
+    }
+    danceTime+=1
+    dancePlayer.tick(danceTime)
+    try check(!dancePlayer.isDancing && dancePlayer.action==nil,"整套舞播完后收尾回到待机")
+    dancePlayer.startDancing(at:danceTime)
+    try check(dancePlayer.isDancing && dancePlayer.action==danceShow.first,"重播从同一个开场动作开始")
+    dancePlayer.play(.run,at:danceTime,repeating:true)
+    try check(!dancePlayer.isDancing && dancePlayer.action == .run && dancePlayer.repeating,"固定动作可以接管随机跳舞")
     let t=ProcessInfo.processInfo.systemUptime
     let arm=model.nodes[model.mapping["RightForeArm"]!]
     let neutral=arm.simdWorldOrientation
@@ -260,6 +303,8 @@ do {
     try check(native.preview==nil,"待办不创建预览")
     native.tab=2
     try check(native.preview==nil,"通用不创建预览")
+    native.tab=3
+    try check(native.preview==nil,"关于不创建预览")
     native.tab=0
     let previewCharacter=native.preview!.player.character
     try check(previewCharacter.head !== c.head,"桌面与预览的骨骼独立")
@@ -282,12 +327,13 @@ do {
     cycle.tick(200+0.34+duration+dt)
     let expected=c.sample(.clap,dt)
     try check(zip(cycle.pose,expected).allSatisfy{$0.matchesLoopEndpoint($1)},"鼓掌过循环点后继续播放")
-    let settings=SettingsView(studio:native,library:lib,notify:{},update:{},about:{})
+    let settings=SettingsView(studio:native,library:lib,notify:{},update:{})
     let w=NSWindow(contentRect:NSRect(x:0,y:0,width:700,height:540),styleMask:[.titled],backing:.buffered,defer:false)
     w.contentView=NSHostingView(rootView:settings)
     w.contentView?.layoutSubtreeIfNeeded()
     try check(w.contentView!.fittingSize.width>=650,"设置窗口布局")
-    print("第二阶段通过：32 个可采样动作、15 个槽位、视角和旧版指令。")
+    print("第二阶段通过：\(PetAction.allCases.count) 个可采样动作、15 个槽位、视角和旧版指令。")
+    print("编排播放通过：\(danceShow.count) 个动作按固定顺序各播一次，验证系列衔接、停止、重新开场和收尾。")
     let reminder=Reminders(lib)
     var events:[[PetTask]]=[];reminder.onFire={tasks,_ in events.append(tasks)}
     let now=Date()
@@ -324,6 +370,6 @@ do {
     view.show(nil,profile:.original)
     try checkTapEntry(view)
     try checkDialogue(resources:Bundle.main.resourceURL!,defaults:prefs)
-    print("第五阶段通过：32 个动作匹配、话术去重、连点、文字口型、静音逐字与提醒打断。")
+    print("第五阶段通过：动作匹配、话术去重、连点、文字口型、静音逐字与提醒打断。")
     print("PASS")
 } catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}

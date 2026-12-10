@@ -32,6 +32,21 @@ else
     rm -r "$extracted"
 fi
 unzip -qo Assets/MisakaModel.zip -d "$CONTENTS/Resources"
+cp Assets/dance-show.json "$CONTENTS/Resources/"
+if [[ -z "${DESKMATE_DANCE_DIR:-}" && -f "$PWD/Build/dances/dance-catalog.json" ]]; then
+    DESKMATE_DANCE_DIR="$PWD/Build/dances"
+fi
+if [[ -n "${DESKMATE_DANCE_DIR:-}" && ! -f "$DESKMATE_DANCE_DIR/dance-catalog.json" ]]; then
+    echo "找不到烘焙后的舞蹈目录" >&2
+    exit 1
+fi
+if [[ -d "$CONTENTS/Resources/Dances" ]]; then
+    rm -r "$CONTENTS/Resources/Dances"
+fi
+if [[ -n "${DESKMATE_DANCE_DIR:-}" ]]; then
+    mkdir -p "$CONTENTS/Resources/Dances"
+    cp "$DESKMATE_DANCE_DIR"/dance-catalog.json "$DESKMATE_DANCE_DIR"/*.clip "$CONTENTS/Resources/Dances/"
+fi
 swiftc -O -module-cache-path "$BUILD/swift-cache" Tools/figure.swift -o "$BUILD/figure"
 "$BUILD/figure" "$CONTENTS/Resources" "$PWD/Assets/flick-secondary.json"
 ditto Brand/Face "$CONTENTS/Resources/Face"

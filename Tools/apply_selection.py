@@ -74,7 +74,7 @@ def seated_skirt(pose,frames):
         loc,orient,scale=(frames[b['parent']].inverted()@desired).decompose()
         pose[k,:3]=loc;put(pose[k,3:7],orient);pose[k,7:10]=scale
 
-def retarget(clip, file):
+def retarget(clip, file, dance=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene=bpy.context.scene
     scene.render.fps=30
@@ -102,6 +102,11 @@ def retarget(clip, file):
     if 'Seat_Prop' in indices and clip!='SideSit':poses[:,indices['Seat_Prop'],7:10]=.00001
     poses[:,indices['Coin_Prop']]=old['Clap'][0,indices['Coin_Prop']]
     feet=[idx(s+n) for s in ('Left','Right') for n in ('Foot','ToeBase')]
+    contacts=feet
+    if dance:
+        contacts=feet+[idx(s+n) for s in ('Left','Right') for n in ('Hand','HandMiddle4','ForeArm','Leg')]
+        contacts=[k for k in contacts+[idx('HeadTop_End')] if k in pairs]
+    floor=min(bind[k].translation.y for k in feet)
     source_floor=[];mapped_floor=[]
     for f,pose in enumerate(poses):
         scene.frame_set(first+f)
@@ -126,11 +131,16 @@ def retarget(clip, file):
             frames[k]=frames[parent]@local if parent>=0 else local
         if clip=='Clap':bring_palms_together(pose,frames)
         if clip=='SideSit':seated_skirt(pose,frames)
-        source_floor.append(min(((world@pairs[k][0].matrix).translation.y-source[bones[k]['name']].translation.y)*ratio for k in feet))
-        mapped_floor.append(min(frames[k].translation.y-bind[k].translation.y for k in feet))
-    flight=np.asarray(source_floor)-min(source_floor) if clip=='Jump' else 0
+        if dance:
+            # A breaking move can be supported by a hand, elbow, or head.
+            source_floor.append(min((world@pairs[k][0].matrix).translation.y*ratio for k in contacts))
+            mapped_floor.append(min(frames[k].translation.y for k in contacts)-floor)
+        else:
+            source_floor.append(min(((world@pairs[k][0].matrix).translation.y-source[bones[k]['name']].translation.y)*ratio for k in feet))
+            mapped_floor.append(min(frames[k].translation.y-bind[k].translation.y for k in feet))
+    flight=np.asarray(source_floor)-min(source_floor) if clip=='Jump' or dance else 0
     poses[:,hip,1]+=flight-np.asarray(mapped_floor)
-    if (assets/'catalog.json').exists():
+    if dance or (assets/'catalog.json').exists():
         poses[:,hip,0]=poses[0,hip,0]
         poses[:,hip,2]=poses[0,hip,2]
     print(clip,file,len(poses),'hip range',poses[:,hip,1].min(),poses[:,hip,1].max(),flush=True)

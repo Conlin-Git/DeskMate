@@ -12,6 +12,11 @@ struct PetAction: RawRepresentable, Hashable {
     static let coinToss = Self("CoinToss"), coinFlick = Self("CoinFlick"), run = Self("Run"), sit = Self("SideSit")
     static let peace = Self("CrossPeace"), jump = Self("Jump"), clap = Self("Clap"), hair = Self("HairBrush")
     static let annoyed = Self("Annoyed"), kick = Self("VendingKick")
+    static let danceTitles: [String:String] = {
+        guard let url = Bundle.main.url(forResource:"dance-catalog",withExtension:"json",subdirectory:"Dances"),
+              let data = try? Data(contentsOf:url) else { return [:] }
+        return (try? JSONDecoder().decode([String:String].self,from:data)) ?? [:]
+    }()
     static let titles: [String:String] = {
         var titles = ["CoinToss":"抛硬币","CoinFlick":"发射硬币","Run":"跑步","SideSit":"侧坐",
                       "CrossPeace":"交叉步比耶","Jump":"开心跳","Clap":"鼓掌","HairBrush":"撩头发",
@@ -20,9 +25,16 @@ struct PetAction: RawRepresentable, Hashable {
            let data = try? Data(contentsOf:url), let extra = try? JSONDecoder().decode([String:String].self, from:data) {
             titles.merge(extra) { current,_ in current }
         }
+        titles.merge(danceTitles) { current,_ in current }
         return titles
     }()
     static let allCases = titles.keys.sorted().map { Self($0) }
+    static let danceShow: [Self] = {
+        guard let url = Bundle.main.url(forResource:"dance-show",withExtension:"json"),
+              let data = try? Data(contentsOf:url),
+              let order = try? JSONDecoder().decode([String].self,from:data) else { return [] }
+        return order.compactMap { Self(rawValue:$0) }
+    }()
     var title: String { Self.titles[rawValue] ?? rawValue }
     static func command(_ url: URL) -> Self? {
         guard url.scheme?.lowercased() == "misakapet", url.host?.lowercased() == "action",
@@ -103,6 +115,7 @@ private struct ActionGaze {
         localForward=bind.inverse.act(SIMD3(0,0,1))
     }
     func fit(_ action:PetAction, pose:inout [Transform], lift:Float) {
+        if PetAction.danceTitles[action.rawValue] != nil { return }
         guard chain.count>=3 else{return}
         let head=chain[chain.count-1], neck=chain[chain.count-2], hips=chain[0]
         let parent=chain.dropLast(2).reduce(simd_quatf(real:1,imag:.zero)) {$0 * pose[$1].rotation}
@@ -315,7 +328,8 @@ final class Character {
     private var loadedFrames: [Transform] = []
     func prepare(_ action:PetAction) throws {
         if clips[action] != nil || loadedAction == action { return }
-        guard let url=Bundle.main.url(forResource:action.rawValue,withExtension:"clip",subdirectory:"Motions") else {throw PetError("缺少动作 "+action.title)}
+        let directory = PetAction.danceTitles[action.rawValue] == nil ? "Motions" : "Dances"
+        guard let url=Bundle.main.url(forResource:action.rawValue,withExtension:"clip",subdirectory:directory) else {throw PetError("缺少动作 "+action.title)}
         let data=try Data(contentsOf:url,options:.mappedIfSafe)
         guard data.count >= bones.count*80, data.count % (bones.count*40) == 0 else {throw PetError("动作文件损坏")}
         let values=data.withUnsafeBytes { Array($0.bindMemory(to:Float.self)) }
@@ -376,6 +390,7 @@ final class Character {
         let hips = actionGaze.chain[0]
         let pelvis = bones[hips]
         let heading = pelvis.simdWorldOrientation * rest[hips].rotation.inverse
+        guard heading.act(SIMD3<Float>(0,1,0)).y > 0.62 else { return }
         let inverse = heading.inverse
         let origin = pelvis.simdWorldPosition
         func position(_ i: Int) -> SIMD3<Float> {
@@ -463,6 +478,8 @@ final class Player {
     let character: Character
     private(set) var action: PetAction?
     private(set) var repeating=false
+    private(set) var isDancing = false
+    private var nextDanceIndex = 0
     private var from: [Transform]
     private var first: [Transform], last: [Transform], breathPose: [Transform]
     private let standing: [Transform]
@@ -514,10 +531,12 @@ final class Player {
         action=nil
         clipTime=nil
         repeating=false
+        isDancing=false
         pose=idle(time)
         applyPose()
     }
     func returnToIdle(at time:Double) {
+        isDancing=false
         tick(time)
         repeating=false
         guard action != nil else{return}
@@ -525,8 +544,29 @@ final class Player {
         last=pose;start=time;enter=0;length=0;leave=0.32
     }
     func play(_ next: PetAction, at time:Double, repeating:Bool=false) {
+        isDancing=false
         tick(time)
-        do {try character.prepare(next)} catch {NSLog("%@",error.localizedDescription);return}
+        _ = begin(next,at:time,repeating:repeating)
+    }
+    func startDancing(at time:Double) {
+        guard !isDancing else {return}
+        tick(time)
+        nextDanceIndex=0
+        advanceDance(at:time)
+    }
+    private func advanceDance(at time:Double) {
+        while nextDanceIndex < PetAction.danceShow.count {
+            let next = PetAction.danceShow[nextDanceIndex]
+            nextDanceIndex+=1
+            if begin(next,at:time,repeating:false,dance:true) {
+                isDancing=true
+                return
+            }
+        }
+        isDancing=false
+    }
+    private func begin(_ next: PetAction, at time:Double, repeating:Bool, dance:Bool=false) -> Bool {
+        do {try character.prepare(next)} catch {NSLog("%@",error.localizedDescription);return false}
         self.repeating=repeating
         from=pose
         character.sample(next,0,into:&first)
@@ -537,11 +577,20 @@ final class Player {
         action=next; start=time
         enter = next == .sit && !reseat ? 1.12 : (riseFirst ? 1.08 : (next == .peace ? 0.65 : 0.34))
         length=character.duration(next)
+        if dance {
+            // Linked captures can preserve their momentum through a shorter blend.
+            if isDancing, zip(from,first).allSatisfy({ start,end in
+                simd_distance_squared(start.position,end.position)<0.0025 &&
+                abs(simd_dot(start.rotation.vector,end.rotation.vector))>0.98
+            }) {enter=0.10}
+            length=max(length,0.42)
+        }
         clipTime=nil
         let aligned=zip(first,last).allSatisfy { $0.matchesLoopEndpoint($1) }
         loopBlendDuration=aligned ? 0:min(0.3,length*0.2)
         if next == .run { length *= 3 }
         leave = next == .sit ? 1.08 : 0.42
+        return true
     }
     func tick(_ time:Double) {
         clipTime=nil
@@ -569,6 +618,11 @@ final class Player {
             let local=a == .run ? motion.truncatingRemainder(dividingBy:character.duration(a)) : motion
             clipTime=local
             character.sample(a,local,into:&pose)
+        } else if isDancing {
+            // Start the next clip from the final dance pose without an idle transition.
+            pose=last
+            advanceDance(at:time)
+            if !isDancing {start=time;enter=0;length=0}
         } else if t<enter+length+leave {
             let k=(t-enter-length)/leave
             blend(last,breathPose,k)

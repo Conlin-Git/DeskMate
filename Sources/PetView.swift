@@ -171,6 +171,11 @@ final class PetView: SCNView {
         gazeReturnTime=time
         player.play(action,at:time,repeating:repeating)
     }
+    func startDancing(at time:Double) {
+        gazeAtActionStart=gaze
+        gazeReturnTime=time
+        player.startDancing(at:time)
+    }
     func followMouse(at screenPoint: NSPoint = NSEvent.mouseLocation, time: Double = ProcessInfo.processInfo.systemUptime) {
         let character = player.character
         if player.action != nil {

@@ -85,10 +85,10 @@ private struct PreviewSurface:NSViewRepresentable {
 struct SettingsView:View {
     @ObservedObject var studio:Studio
     @ObservedObject var library:Library
-    let notify:()->Void,update:()->Void,about:()->Void
+    let notify:()->Void,update:()->Void
     @State private var showMap=false
+    @State private var actionSearch=""
     @State private var login=SMAppService.mainApp.status
-    @State private var feed=UserDefaults.standard.string(forKey:"updateFeed") ?? (Bundle.main.object(forInfoDictionaryKey:"SUFeedURL") as? String ?? "")
     var body:some View {
         TabView(selection:$studio.tab){
             Group {
@@ -107,6 +107,9 @@ struct SettingsView:View {
                         Divider()
                         VStack(alignment:.leading,spacing:10){
                             Text("动作预览").font(.headline)
+                            if !PetAction.danceTitles.isEmpty {
+                                TextField("搜索动作",text:$actionSearch).textFieldStyle(.roundedBorder)
+                            }
                             HStack {actionPicker($studio.action);Button("播放"){studio.play(studio.action)}}.disabled(!preview.animated)
                             Divider()
                             Text("桌面动作（最多 \(Profile.slotCount) 个）").font(.headline)
@@ -127,7 +130,7 @@ struct SettingsView:View {
                             }
                             Picker("桌面播放",selection:$studio.draft.pinnedAction){
                                 Text("自动 · 每 15 秒随机").tag(nil as String?)
-                                ForEach(PetAction.allCases,id:\.rawValue){Text("固定 · "+$0.title).tag(Optional($0.rawValue))}
+                                ForEach(actions(keeping:studio.draft.pinnedAction),id:\.rawValue){Text("固定 · "+$0.title).tag(Optional($0.rawValue))}
                             }.disabled(!preview.animated)
                             Button("放到桌面"){studio.apply()}.buttonStyle(.borderedProminent)
                         }.frame(width:248)
@@ -158,16 +161,8 @@ struct SettingsView:View {
                     Toggle("每 15 分钟聊一句", isOn:$library.chatter)
                     Toggle("点击美琴时回应", isOn:$library.clickReplies)
                 }
-                Section("软件更新"){
-                    TextField("HTTPS 更新清单地址",text:$feed).textFieldStyle(.roundedBorder)
-                    Button("检查更新…"){
-                        let value=feed.trimmingCharacters(in:.whitespacesAndNewlines)
-                        if !value.isEmpty && URL(string:value)?.scheme?.lowercased() != "https" {library.error="请输入 HTTPS 更新清单地址";return}
-                        UserDefaults.standard.set(value,forKey:"updateFeed");update()
-                    }
-                }
-                Button("关于 Misaka"){about()}
             }.formStyle(.grouped).tabItem{Label("通用",systemImage:"gearshape")}.tag(2)
+            AboutView(update:update).tabItem{Label("关于",systemImage:"info.circle")}.tag(3)
         }.frame(minWidth:660,minHeight:500)
         .sheet(isPresented:$showMap){MappingView(studio:studio)}
         .alert("Misaka",isPresented:Binding(get:{!library.error.isEmpty},set:{if !$0{library.error=""}})){Button("好"){library.error=""}} message:{Text(library.error)}
@@ -176,8 +171,71 @@ struct SettingsView:View {
     private func actionPicker(_ selected:Binding<String>, allowsEmpty:Bool=false)->some View {
         Picker("",selection:selected){
             if allowsEmpty {Text("未设置").tag("")}
-            ForEach(PetAction.allCases,id:\.rawValue){Text($0.title).tag($0.rawValue)}
+            ForEach(actions(keeping:selected.wrappedValue),id:\.rawValue){Text($0.title).tag($0.rawValue)}
         }.labelsHidden()
+    }
+    private func actions(keeping selected:String?) -> [PetAction] {
+        let query=actionSearch.trimmingCharacters(in:.whitespacesAndNewlines)
+        let normalized=query.replacingOccurrences(of:"_",with:" ")
+        guard !query.isEmpty else { return PetAction.allCases }
+        return PetAction.allCases.filter { action in
+            action.rawValue == selected || action.title.localizedCaseInsensitiveContains(query) ||
+            action.rawValue.replacingOccurrences(of:"_",with:" ").localizedCaseInsensitiveContains(normalized)
+        }
+    }
+}
+private struct AboutView:View {
+    let update:()->Void
+    private let authorURL=URL(string:"https://github.com/Conlin-Git")!
+    private let projectURL=URL(string:"https://github.com/Conlin-Git/DeskMate")!
+    private var version:String {
+        let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
+        guard let build=Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String else {return version}
+        return "\(version) (\(build))"
+    }
+
+    var body:some View {
+        ScrollView {
+            VStack(spacing:22) {
+                VStack(spacing:6) {
+                    Image(nsImage:NSApp.applicationIconImage)
+                        .resizable().interpolation(.high).frame(width:106,height:106)
+                        .accessibilityHidden(true)
+                    Text("Misaka").font(.system(size:28,weight:.semibold))
+                    Text("版本 \(version)").foregroundStyle(.secondary)
+                    Button("检查更新",action:update).padding(.top,4)
+                }
+                Text("macOS 菜单栏桌宠 · 动作互动 · 待办提醒")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Grid(alignment:.leadingFirstTextBaseline,horizontalSpacing:14,verticalSpacing:12) {
+                    infoRow("作者") {Text("Conlin")}
+                    infoRow("GitHub") {Link("@Conlin-Git",destination:authorURL)}
+                    infoRow("项目地址") {
+                        HStack(spacing:8) {
+                            Link(projectURL.absoluteString,destination:projectURL)
+                            Button {
+                                let pasteboard=NSPasteboard.general
+                                pasteboard.clearContents()
+                                pasteboard.setString(projectURL.absoluteString,forType:.string)
+                            } label: {
+                                Image(systemName:"doc.on.doc").accessibilityLabel("复制项目地址")
+                            }.buttonStyle(.borderless).help("复制项目地址")
+                        }
+                    }
+                    infoRow("问题反馈") {Link("GitHub Issues",destination:projectURL.appendingPathComponent("issues"))}
+                }
+                if let copyright=Bundle.main.object(forInfoDictionaryKey:"NSHumanReadableCopyright") as? String {
+                    Text(copyright).font(.caption).foregroundStyle(.secondary)
+                }
+            }.padding(24).frame(maxWidth:.infinity)
+        }
+    }
+
+    private func infoRow<Content:View>(_ title:String,@ViewBuilder content:()->Content)->some View {
+        GridRow {
+            Text(title).fontWeight(.medium).gridColumnAlignment(.trailing)
+            content()
+        }
     }
 }
 private struct MappingView:View {
@@ -207,31 +265,109 @@ private struct MappingView:View {
 private struct TasksView:View {
     @ObservedObject var library:Library
     let notify:()->Void
+    @State private var title=""
     @State private var edit:PetTask?
+    @State private var completedExpanded=false
+    @State private var showReminderSettings=false
+
     var body:some View {
-        VStack(alignment:.leading,spacing:12){
-            HStack{Text("待办").font(.title2.bold());Spacer();Button("添加待办"){edit=PetTask(title:"",due:nil)}.buttonStyle(.borderedProminent)}
-            List {ForEach(library.tasks){t in HStack{
-                Button{var v=t;v.done.toggle();v.delivered=false;library.set(v)} label:{Image(systemName:t.done ? "checkmark.circle.fill":"circle")}.buttonStyle(.plain)
-                VStack(alignment:.leading){Text(t.title).strikethrough(t.done);if let d=t.due{Text(d.formatted()).font(.caption).foregroundStyle(.secondary)}}
-                Spacer();Button("编辑"){edit=t};Button{library.set(t,delete:true)} label:{Image(systemName:"trash")}
-            }}}
-            Toggle("每小时整点提醒",isOn:$library.hourly)
-            TextField("整点提醒文案",text:$library.hourlyText).textFieldStyle(.roundedBorder).disabled(!library.hourly)
-            Button("允许退出后使用系统通知…",action:notify)
-        }.padding(18).sheet(item:$edit){t in TaskEditor(library:library,original:library.tasks.first(where:{$0.id==t.id}),task:t)}
+        let pending=library.tasks.filter{!$0.done}
+        let completed=library.tasks.filter(\.done)
+        VStack(alignment:.leading,spacing:14) {
+            HStack(spacing:10) {
+                TextField("添加待办…",text:$title).textFieldStyle(.roundedBorder).onSubmit(addTask)
+                    .accessibilityLabel("新待办内容")
+                Button("添加",action:addTask).buttonStyle(.borderedProminent)
+                    .disabled(title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            }.controlSize(.large)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:0) {
+                    if pending.isEmpty {
+                        Text(library.tasks.isEmpty ? "暂无待办" : "没有未完成的待办")
+                            .foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,26)
+                    }
+                    ForEach(pending) {task in
+                        row(task)
+                        Divider()
+                    }
+                    if !completed.isEmpty {
+                        DisclosureGroup("已完成（\(completed.count)）",isExpanded:$completedExpanded) {
+                            ForEach(completed,content:row)
+                        }.padding(.vertical,12)
+                    }
+                }
+            }.frame(maxHeight:.infinity)
+            Divider()
+            Button {
+                showReminderSettings.toggle()
+            } label: {
+                Label("提醒设置…",systemImage:"bell")
+            }.popover(isPresented:$showReminderSettings,arrowEdge:.bottom) {
+                VStack(alignment:.leading,spacing:12) {
+                    Toggle("每小时整点提醒",isOn:$library.hourly)
+                    if library.hourly {
+                        TextField("整点提醒文案",text:$library.hourlyText).textFieldStyle(.roundedBorder)
+                    }
+                    Divider()
+                    Button("允许退出后使用系统通知…") {
+                        showReminderSettings=false
+                        notify()
+                    }
+                }.padding(16).frame(width:280)
+            }
+        }.padding(20).sheet(item:$edit){task in TaskEditor(library:library,original:task,task:task)}
+    }
+
+    private func addTask() {
+        let value=title.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !value.isEmpty,library.set(PetTask(title:value,due:nil)) else {return}
+        title=""
+    }
+
+    private func row(_ task:PetTask)->some View {
+        HStack(alignment:.center,spacing:12) {
+            Button {
+                guard var current=library.tasks.first(where:{$0.id==task.id}) else {return}
+                current.done.toggle()
+                current.delivered=false
+                library.set(current)
+            } label: {
+                Image(systemName:task.done ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size:17))
+                    .foregroundStyle(task.done ? Color.accentColor : Color.secondary)
+            }.buttonStyle(.plain)
+                .accessibilityLabel(task.done ? "重新打开 \(task.title)" : "完成 \(task.title)")
+                .help(task.done ? "重新打开待办" : "完成待办")
+            VStack(alignment:.leading,spacing:4) {
+                Text(task.title).strikethrough(task.done)
+                    .foregroundStyle(task.done ? Color.secondary : Color.primary)
+                    .fixedSize(horizontal:false,vertical:true)
+                if let due=task.due {
+                    Label(due.formatted(date:.abbreviated,time:.shortened),systemImage:"bell")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            Menu {
+                Button("编辑待办…"){edit=task}
+                Button("删除待办",role:.destructive){library.set(task,delete:true)}
+            } label: {
+                Image(systemName:"ellipsis.circle").font(.system(size:16))
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("\(task.title)的更多操作").help("编辑待办与提醒，或删除待办")
+        }.padding(.vertical,10).padding(.horizontal,4)
     }
 }
 private struct TaskEditor:View {
     let library:Library
-    @State var original:PetTask?
+    let original:PetTask
     @State var task:PetTask
     @Environment(\.dismiss) var dismiss
     var body:some View {
         VStack(alignment:.leading,spacing:14){
-            Text("待办事项").font(.headline)
+            Text("编辑待办").font(.headline)
             TextField("待办内容",text:$task.title).textFieldStyle(.roundedBorder)
-            Toggle("设置闹钟",isOn:Binding(get:{task.due != nil},set:{task.due=$0 ? Date().addingTimeInterval(3600):nil}))
+            Toggle("到时提醒",isOn:Binding(get:{task.due != nil},set:{task.due=$0 ? (original.due ?? Date().addingTimeInterval(3600)):nil}))
             if task.due != nil {DatePicker("提醒时间",selection:Binding(get:{task.due ?? Date()},set:{task.due=$0}))}
             HStack{Spacer();Button("取消"){dismiss()};Button("保存"){task.title=task.title.trimmingCharacters(in:.whitespacesAndNewlines);if library.saveEdit(task,original:original){dismiss()}}.disabled(task.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty).keyboardShortcut(.defaultAction)}
         }.padding(20).frame(width:390)

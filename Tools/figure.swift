@@ -474,14 +474,16 @@ func relaxCrossedKnee(world: [simd_float4x4], values: inout [Float], base: Int) 
     let local = simd_normalize(parent.inverse*correction.inverse*original).vector
     for c in 0..<4 { values[base+foot*10+3+c] = local[c] }
 }
-func bake(_ values:inout [Float],_ clip:Clip) {
+func bake(_ values:inout [Float],_ clip:Clip, supplementalDance: Bool = false) {
     var oldWorld=Array(repeating:matrix_identity_float4x4,count:count),newWorld=oldWorld
     var clearance=[Float]()
     let cloth = joints.indices.filter { joints[$0].name.hasPrefix("SkirtFollow_") || joints[$0].name.hasPrefix("SkirtBack_") }
     let seated = clip.name == "SideSit"
     let dancing = ["Chicken_Dance","Belly_Dance","Bboy_Hip_Hop_Move","Arms_Hip_Hop_Dance"].contains(clip.name)
     let running = clip.name == "Run"
-    let movingSkirt = dancing || running
+    let movingSkirt = dancing || running || supplementalDance
+    let floorSupports = supplementalDance ? supports + ["LeftHand","RightHand","LeftHandMiddle4","RightHandMiddle4",
+        "LeftForeArm","RightForeArm","LeftLeg","RightLeg","HeadTop_End"].map(joint) : supports
     let adjustsHair = clip.name == "HairBrush"
     let evaluated = !seated && !adjustsHair && !movingSkirt ? legs : Array(joints.indices)
     for frame in 0..<clip.frames {
@@ -535,8 +537,8 @@ func bake(_ values:inout [Float],_ clip:Clip) {
             turnJoint(joint("RightForeArm"),by:turn,world:newWorld,values:&values,base:base)
         }
         // Retain the source clip's foot contact and jump height, even with bent knees.
-        let low=supports.map{oldWorld[$0][3].y}.min()!
-        let lift=low*scale-supports.map{newWorld[$0][3].y}.min()!
+        let low=floorSupports.map{oldWorld[$0][3].y}.min()!
+        let lift=low*scale-floorSupports.map{newWorld[$0][3].y}.min()!
         if clip.name=="Jump" {clearance.append(low)}
         values[base+hips*10+1]+=lift
         values[base+coin*10+1]+=lift
@@ -770,10 +772,13 @@ guard let stance = rig.clips.first(where: { $0.name == "CrossPeace" }),
 bakeToss(&motion, stance: stance, toss: toss)
 if let flick = rig.clips.first(where: { $0.name == "CoinFlick" }) { bakeFlick(&motion,flick) }
 try write(motion,"motion.bin")
-for url in try FileManager.default.contentsOfDirectory(at:file("Motions"),includingPropertiesForKeys:nil) where url.pathExtension=="clip" {
-    let name="Motions/"+url.lastPathComponent
-    var data=try floats(name)
-    bake(&data,Clip(name:url.deletingPathExtension().lastPathComponent,offset:0,frames:data.count/(count*10)))
-    try write(data,name)
+for directory in ["Motions","Dances"] where FileManager.default.fileExists(atPath:file(directory).path) {
+    for url in try FileManager.default.contentsOfDirectory(at:file(directory),includingPropertiesForKeys:nil) where url.pathExtension=="clip" {
+        let name=directory+"/"+url.lastPathComponent
+        var data=try floats(name)
+        bake(&data,Clip(name:url.deletingPathExtension().lastPathComponent,offset:0,frames:data.count/(count*10)),
+             supplementalDance:directory=="Dances")
+        try write(data,name)
+    }
 }
 try JSONEncoder().encode(rig).write(to:file("pet.json"),options:.atomic)

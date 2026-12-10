@@ -100,7 +100,12 @@ func checkDialogue(resources: URL, defaults: UserDefaults) throws {
     try check(all.allSatisfy { scores[DialogueText.key($0)]?.beats.count == DialogueText.body($0).count },"每条内置话术都有对应的逐字时间表")
     var book = try DialogueBook(resources:resources,defaults:defaults)
     for action in PetAction.allCases {
-        try check(book.pick(.click,action:action,hour:14,away:nil)?.group.action == action.rawValue,action.title+" 的专属回应")
+        let reply=book.pick(.click,action:action,hour:14,away:nil)?.group
+        if PetAction.danceTitles[action.rawValue] == nil {
+            try check(reply?.action == action.rawValue,action.title+" 的专属回应")
+        } else {
+            try check(reply?.id == "click.any",action.title+" 的通用回应")
+        }
     }
     try check(book.pick(.click,action:.peace,pinned:true,hour:14,away:nil)?.group.pinned == true,"比耶固定姿势的续句")
     try check(book.pick(.click,hour:14,away:nil)?.group.id == "click.any","静态角色或空动作槽的回应")
