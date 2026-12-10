@@ -80,7 +80,7 @@ struct SettingsView:View {
             }.padding(18).tabItem{Label("角色与动作",systemImage:"figure.stand")}.tag(0)
             TasksView(library:library,notify:notify).tabItem{Label("待办提醒",systemImage:"checklist")}.tag(1)
             Form {
-                Toggle("登录 Mac 时启动桌伴",isOn:Binding(get:{login == .enabled || login == .requiresApproval},set:{on in
+                Toggle("登录 Mac 时启动 DeskMate",isOn:Binding(get:{login == .enabled || login == .requiresApproval},set:{on in
                     do{if on {try SMAppService.mainApp.register()} else {try SMAppService.mainApp.unregister()}}catch{library.error=error.localizedDescription}
                     login=SMAppService.mainApp.status
                 }))
@@ -93,11 +93,11 @@ struct SettingsView:View {
                         UserDefaults.standard.set(value,forKey:"updateFeed");update()
                     }
                 }
-                Button("关于桌伴"){about()}
+                Button("关于 DeskMate"){about()}
             }.formStyle(.grouped).tabItem{Label("通用",systemImage:"gearshape")}.tag(2)
         }.frame(minWidth:660,minHeight:500)
         .sheet(isPresented:$showMap){MappingView(studio:studio)}
-        .alert("桌伴",isPresented:Binding(get:{!library.error.isEmpty},set:{if !$0{library.error=""}})){Button("好"){library.error=""}} message:{Text(library.error)}
+        .alert("DeskMate",isPresented:Binding(get:{!library.error.isEmpty},set:{if !$0{library.error=""}})){Button("好"){library.error=""}} message:{Text(library.error)}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in login=SMAppService.mainApp.status}
     }
     private func actionPicker(_ selected:Binding<String>)->some View {

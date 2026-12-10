@@ -3,19 +3,19 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>桌伴</string>
+	<string>DeskMate</string>
 	<key>CFBundleExecutable</key>
-	<string>MisakaPet</string>
+	<string>DeskMate</string>
 	<key>CFBundleIconFile</key>
 	<string>PetIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.misaka.desktop-pet</string>
 	<key>CFBundleName</key>
-	<string>桌伴</string>
+	<string>DeskMate</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.1</string>
+	<string>2.0.2</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -30,7 +30,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>21</string>
+	<string>22</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSUIElement</key>
