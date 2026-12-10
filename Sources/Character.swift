@@ -145,6 +145,7 @@ final class Character {
     private let frames: [Transform]
     private let tangents: [PoseTangent]
     let rest: [Transform]
+    private(set) var face: PaintedFace?
     let eyes = SCNNode()
     private let actionGaze:ActionGaze
     let head: SCNNode
@@ -221,6 +222,10 @@ final class Character {
                 weights = weights.withUnsafeBytes { Data(bytes: $0.baseAddress!, count: $0.count) }
                 ids = ids.withUnsafeBytes { Data(bytes: $0.baseAddress!, count: $0.count) }
                 bindEyes(vertices: vertices, weights: &weights, indices: &ids, head: headIndex, driver: bones.count)
+                let decals = try PaintedFace(raw:vertices, shaped:shaped, triangles:triangles, weights:weights, boneIDs:ids,
+                                             bones:bones+[eyes], inverses:inverse+[inverse[headIndex]], resources:resources)
+                root.addChildNode(decals.root)
+                face = decals
             }
             let geometry = SCNGeometry(sources:sources,
                 elements:[SCNGeometryElement(data:triangles,primitiveType:.triangles,primitiveCount:mesh.triangles,bytesPerIndex:4)])
@@ -256,6 +261,11 @@ final class Character {
         }
         head.addChildNode(eyes)
         eyeBindInverse=source.eyeBindInverse
+        if let original = source.face {
+            let decals = PaintedFace(sharing:original,bones:bones+[eyes])
+            root.addChildNode(decals.root)
+            face = decals
+        }
         apply(rest)
         for mesh in source.root.childNodes {
             guard let skin=mesh.skinner, let geometry=skin.baseGeometry else {continue}

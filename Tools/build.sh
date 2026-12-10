@@ -34,6 +34,7 @@ fi
 unzip -qo Assets/MisakaModel.zip -d "$CONTENTS/Resources"
 swiftc -O -module-cache-path "$BUILD/swift-cache" Tools/figure.swift -o "$BUILD/figure"
 "$BUILD/figure" "$CONTENTS/Resources"
+ditto Brand/Face "$CONTENTS/Resources/Face"
 cp Info.plist "$CONTENTS/"
 cp Brand/MisakaStatusTemplate.pdf PetIcon.icns 使用说明.txt "$CONTENTS/Resources/"
 cp Vendor/ufbx/LICENSE "$CONTENTS/Resources/ufbx-LICENSE.txt"

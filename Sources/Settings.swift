@@ -141,6 +141,11 @@ struct SettingsView:View {
                     login=SMAppService.mainApp.status
                 }))
                 if login == .requiresApproval {Button("打开系统登录项设置"){SMAppService.openSystemSettingsLoginItems()}}
+                Section("桌宠陪伴") {
+                    Toggle("开机登录和解锁时欢迎我", isOn:$library.greetings)
+                    Toggle("每 15 分钟聊一句", isOn:$library.chatter)
+                    Toggle("朗读待办和陪伴气泡", isOn:$library.readAloud)
+                }
                 Section("软件更新"){
                     TextField("HTTPS 更新清单地址",text:$feed).textFieldStyle(.roundedBorder)
                     Button("检查更新…"){

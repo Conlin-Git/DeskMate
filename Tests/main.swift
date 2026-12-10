@@ -213,5 +213,7 @@ do {
     try check(lib.tasks.first(where:{$0.id==edit.id})!.done,"过期按钮不能重新打开已完成待办")
     lib.set(edit,delete:true)
     try check(!lib.saveEdit(edit,original:simultaneous),"已删除待办不会被旧编辑器恢复")
+    try checkCompanion(lib,defaults:prefs)
+    print("第四阶段通过：开机、解锁、睡眠、闲聊计时、待办优先和开关持久化。")
     print("PASS")
 } catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}

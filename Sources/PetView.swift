@@ -4,6 +4,9 @@ import SceneKit
 final class PetView: SCNView {
     let player: Player
     private(set) var imported:ImportedModel?
+    private var blink = Blink()
+    var mouthOpening = 0.0
+    var conversationMood: FaceMood?
     var preview=false
     var slots:[PetAction]=[]
     var onCamera:((Float,Double)->Void)?
@@ -33,6 +36,10 @@ final class PetView: SCNView {
         guard animated else{return}
         player.tick(time)
         if !preview {followMouse(time:time)}
+        if imported == nil {
+            player.character.face?.apply(conversationMood ?? FaceMood(action:player.action),
+                                         blink:blink.amount(at:time), opening:mouthOpening)
+        }
         imported?.apply(source:player.character)
         needsDisplay=true
     }

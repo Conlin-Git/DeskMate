@@ -21,7 +21,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='每个角色可设置 15 个桌面动作；旧槽位和提醒保留，新增槽位留空。右键菜单和菜单栏只显示已配置的动作。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='美琴会眨眼、微笑和生气，朗读待办时嘴巴随语音开合。新增开机登录、解锁欢迎语和每 15 分钟的日常唠嗑，可在通用设置中分别关闭欢迎语、闲聊和朗读。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})
