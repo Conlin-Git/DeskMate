@@ -2,12 +2,12 @@
 # Package a built application and write the signed appcast for the selected release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="${1:-$PWD/Build/DeskMate.app}"
+app="${1:-$PWD/Build/Misaka.app}"
 out="${2:-$PWD/Build/Release}"
 signer="${SPARKLE_SIGN_UPDATE:-sign_update}"
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 build=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
-name="DeskMate-${version}.zip"
+name="Misaka-${version}.zip"
 base="${DESKMATE_ASSET_BASE:-https://github.com/Conlin-Git/DeskMate/releases/download/v$version}"
 mkdir -p "$out"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$out/$name"
@@ -19,8 +19,8 @@ out,name,base,build,version,signature=sys.argv[1:]
 ns='http://www.andymatuschak.org/xml-namespaces/sparkle'
 X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
-X.SubElement(channel,'title').text='DeskMate';item=X.SubElement(channel,'item')
-X.SubElement(item,'title').text='DeskMate '+version
+X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
+X.SubElement(item,'title').text='Misaka '+version
 X.SubElement(item,'description').text='角色导入和桌面动作、本地待办提醒、登录启动与软件更新。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value

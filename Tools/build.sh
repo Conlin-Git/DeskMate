@@ -2,13 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BUILD="${DESKMATE_BUILD_DIR:-$PWD/Build}"
-APP="$BUILD/DeskMate.app"
+APP="$BUILD/Misaka.app"
 CONTENTS="$APP/Contents"
 mkdir -p "$CONTENTS"/{MacOS,Resources,Frameworks} "$BUILD/swift-cache"
 clang -mmacosx-version-min=13 -O2 -c Vendor/ufbx/ufbx.c -o "$BUILD/ufbx.o"
 clang++ -mmacosx-version-min=13 -std=c++17 -fobjc-arc -O2 -IVendor/ufbx Native/import.mm "$BUILD/ufbx.o" -framework Foundation -o "$CONTENTS/MacOS/import-fbx"
 ditto Vendor/Sparkle/Sparkle.framework "$CONTENTS/Frameworks/Sparkle.framework"
-swiftc -O -target arm64-apple-macos13.0 -module-cache-path "$BUILD/swift-cache" -F Vendor/Sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks -lsqlite3 Sources/*.swift -o "$CONTENTS/MacOS/DeskMate"
+swiftc -O -target arm64-apple-macos13.0 -module-cache-path "$BUILD/swift-cache" -F Vendor/Sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks -lsqlite3 Sources/*.swift -o "$CONTENTS/MacOS/Misaka"
 if [[ -f Assets/pet.json ]]; then
     ditto Assets "$CONTENTS/Resources"
 else
@@ -32,7 +32,7 @@ else
     rm -r "$extracted"
 fi
 cp Info.plist "$CONTENTS/"
-cp PetIcon.icns 使用说明.txt "$CONTENTS/Resources/"
+cp Brand/MisakaStatusTemplate.pdf PetIcon.icns 使用说明.txt "$CONTENTS/Resources/"
 cp Vendor/ufbx/LICENSE "$CONTENTS/Resources/ufbx-LICENSE.txt"
 cp Vendor/Sparkle/LICENSE "$CONTENTS/Resources/Sparkle-LICENSE.txt"
 codesign --force --sign - "$CONTENTS/MacOS/import-fbx"

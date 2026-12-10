@@ -24,7 +24,7 @@ final class Reminders:NSObject,UNUserNotificationCenterDelegate {
     deinit {timer?.invalidate();for o in observers{NotificationCenter.default.removeObserver(o);NSWorkspace.shared.notificationCenter.removeObserver(o)}}
     func requestNotifications(_ reply:@escaping (String)->Void) {
         center.requestAuthorization(options:[.alert,.sound]) {allowed,error in DispatchQueue.main.async {
-            self.refreshPermission();reply(error?.localizedDescription ?? (allowed ? "系统通知已开启":"请在系统设置的「通知」中允许 DeskMate 发送通知。"))
+            self.refreshPermission();reply(error?.localizedDescription ?? (allowed ? "系统通知已开启":"请在系统设置的「通知」中允许 Misaka 发送通知。"))
         }}
     }
     private func refreshPermission(){
@@ -37,7 +37,7 @@ final class Reminders:NSObject,UNUserNotificationCenterDelegate {
         center.removePendingNotificationRequests(withIdentifiers:[t.id])
         if deleted || t.done || t.delivered {center.removeDeliveredNotifications(withIdentifiers:[t.id])}
         guard notificationsEnabled,!deleted,!t.done,!t.delivered,let due=t.due,due>Date() else{return}
-        let content=UNMutableNotificationContent();content.title="DeskMate · 待办提醒";content.body=t.title;content.sound = .default
+        let content=UNMutableNotificationContent();content.title="Misaka · 待办提醒";content.body=t.title;content.sound = .default
         let trigger=UNTimeIntervalNotificationTrigger(timeInterval:max(1,due.timeIntervalSinceNow),repeats:false)
         center.add(UNNotificationRequest(identifier:t.id,content:content,trigger:trigger)){error in
             if let error {DispatchQueue.main.async {self.library.error=error.localizedDescription}}
@@ -70,7 +70,7 @@ struct BubbleContent:View {
     let tasks:[PetTask], message:String,act:(PetTask,Bool)->Void,close:()->Void
     var body:some View {
         VStack(alignment:.leading,spacing:6) {
-            HStack {Text(tasks.isEmpty ? "DeskMate" : "待办提醒").font(.caption.bold());Spacer();Button(action:close){Image(systemName:"xmark")}.buttonStyle(.plain)}
+            HStack {Text(tasks.isEmpty ? "Misaka" : "待办提醒").font(.caption.bold());Spacer();Button(action:close){Image(systemName:"xmark")}.buttonStyle(.plain)}
             if tasks.isEmpty {Text(message).lineLimit(4)}
             else {ScrollView {VStack(alignment:.leading,spacing:7) {ForEach(tasks){t in
                 Text(t.title).fixedSize(horizontal:false,vertical:true)

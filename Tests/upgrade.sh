@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 root=$(mktemp -d /private/tmp/deskmate-upgrade.XXXXXX)
 mkdir -p "$root/old" "$root/new" "$root/feed"
 for entry in old new; do
-    bundle="$root/$entry/DeskMate.app"
-    ditto Build/DeskMate.app "$bundle"
+    bundle="$root/$entry/Misaka.app"
+    ditto Build/Misaka.app "$bundle"
     plutil -replace CFBundleIdentifier -string local.deskmate.upgrade-test "$bundle/Contents/Info.plist"
     if [[ $entry == old ]]; then
         plutil -replace CFBundleVersion -string 19 "$bundle/Contents/Info.plist"
@@ -24,11 +24,11 @@ server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' EXIT
 for i in {1..50}; do [[ -f "$root/port" ]] && break; sleep .1; done
 base="http://127.0.0.1:$(cat "$root/port")"
-DESKMATE_ASSET_BASE="$base" Tools/package.sh "$root/new/DeskMate.app" "$root/feed"
+DESKMATE_ASSET_BASE="$base" Tools/package.sh "$root/new/Misaka.app" "$root/feed"
 cli="${SPARKLE_CLI:?Specify the official Sparkle CLI executable}"
-args=("$root/old/DeskMate.app" --user-agent-name DeskMateValidation --feed-url "$base/appcast.xml" --verbose)
+args=("$root/old/Misaka.app" --user-agent-name MisakaValidation --feed-url "$base/appcast.xml" --verbose)
 "$cli" "${args[@]}" --probe
 "$cli" "${args[@]}" --check-immediately
-test "$(plutil -extract CFBundleVersion raw "$root/old/DeskMate.app/Contents/Info.plist")" = "$(plutil -extract CFBundleVersion raw Build/DeskMate.app/Contents/Info.plist)"
-codesign --verify --deep --strict "$root/old/DeskMate.app"
+test "$(plutil -extract CFBundleVersion raw "$root/old/Misaka.app/Contents/Info.plist")" = "$(plutil -extract CFBundleVersion raw Build/Misaka.app/Contents/Info.plist)"
+codesign --verify --deep --strict "$root/old/Misaka.app"
 echo "Sparkle 已将独立测试 App 从 build 19 更新到当前构建。"

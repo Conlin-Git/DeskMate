@@ -32,7 +32,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
             let panel=PetPanel(contentRect:NSRect(x:0,y:0,width:153,height:167),
                 styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             self.panel=panel
-            panel.title="DeskMate";panel.isFloatingPanel=true;panel.level = .floating
+            panel.title="Misaka";panel.isFloatingPanel=true;panel.level = .floating
             panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=false
             panel.isReleasedWhenClosed=false;panel.hidesOnDeactivate=false
             panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
@@ -54,8 +54,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
                 NSMenu.popUpContextMenu(self.makeMenu(),with:e,for:self.view)
             }
             item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
-            let image=NSImage(systemSymbolName:"ellipsis.bubble.fill",accessibilityDescription:"DeskMate")
-            item.button?.image=image;item.button?.toolTip="DeskMate";item.menu=makeMenu()
+            guard let glyphURL=Bundle.main.url(forResource:"MisakaStatusTemplate",withExtension:"pdf"),
+                  let image=NSImage(contentsOf:glyphURL) else {throw PetError("缺少御坂美琴菜单栏图标")}
+            image.size=NSSize(width:18,height:18)
+            image.isTemplate=true
+            image.accessibilityDescription="御坂美琴"
+            item.button?.image=image;item.button?.toolTip="Misaka";item.menu=makeMenu()
             panel.orderFrontRegardless()
             nextAutoAction=ProcessInfo.processInfo.systemUptime+15
             if #available(macOS 14.0, *) {
@@ -92,7 +96,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
         view.tick(now)
         if settings?.isVisible == true,studio?.tab == 0 {studio?.preview.tick(now)}
         if bubble?.isVisible == true {placeBubble()}
-        if previous != nil && view.player.action == nil { item.button?.toolTip="DeskMate" }
+        if previous != nil && view.player.action == nil { item.button?.toolTip="Misaka" }
         if now >= nextAutoAction, view.player.action == nil, view.animated {
             let alternatives=view.slots.filter{$0 != lastAction}
             if let action=(alternatives.isEmpty ? view.slots:alternatives).randomElement() {play(action)}
@@ -105,11 +109,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
         nextAutoAction=now+15;lastAction=action
         view.play(action,at:now,repeating:repeating)
         log.notice("Playing \(action.rawValue, privacy: .public)")
-        item?.button?.toolTip="DeskMate · "+action.title
+        item?.button?.toolTip="Misaka · "+action.title
     }
     private func makeMenu()->NSMenu {
         let menu=NSMenu();menu.delegate=self
-        let title=menu.addItem(withTitle:"DeskMate",action:nil,keyEquivalent:"");title.tag=77
+        let title=menu.addItem(withTitle:"Misaka",action:nil,keyEquivalent:"");title.tag=77
         menu.addItem(.separator())
         let auto=menu.addItem(withTitle:"自动 · 待机与随机动作",action:#selector(resumeAutomatic),keyEquivalent:"")
         auto.target=self;auto.tag=78
@@ -121,7 +125,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
         func entry(_ name:String,_ action:Selector) {let i=menu.addItem(withTitle:name,action:action,keyEquivalent:"");i.target=self}
         entry("角色与动作…",#selector(openStudio));entry("待办提醒…",#selector(openTasks));entry("通用设置…",#selector(openGeneral))
         menu.addItem(.separator())
-        entry("检查更新…",#selector(checkUpdates));entry("关于 DeskMate",#selector(showAbout))
+        entry("检查更新…",#selector(checkUpdates));entry("关于 Misaka",#selector(showAbout))
         menu.addItem(.separator())
         let random=menu.addItem(withTitle:"随机动作",action:#selector(shuffle),keyEquivalent:"");random.target=self;random.tag=79
         let reset=menu.addItem(withTitle:"恢复正面视角",action:#selector(resetCamera),keyEquivalent:"");reset.target=self
@@ -156,7 +160,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
         savePin(nil)
         let now=ProcessInfo.processInfo.systemUptime
         view.player.returnToIdle(at:now);nextAutoAction=now+15
-        item?.button?.toolTip="DeskMate"
+        item?.button?.toolTip="Misaka"
     }
     func validateMenuItem(_ item:NSMenuItem)->Bool {
         if item.tag==79 {return view.animated && !view.player.repeating}
@@ -183,7 +187,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
                     self?.reminders.requestNotifications{[weak self] message in self?.library.error=message}
                 },update:{[weak self] in self?.checkUpdates()},about:{[weak self] in self?.showAbout()})
                 let w=NSWindow(contentRect:NSRect(x:0,y:0,width:700,height:540),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
-                w.title="DeskMate";w.isReleasedWhenClosed=false;w.contentView=NSHostingView(rootView:content);w.center()
+                w.title="Misaka";w.isReleasedWhenClosed=false;w.contentView=NSHostingView(rootView:content);w.center()
                 studio=editor;settings=w
             } else if settings?.isVisible == false {try studio?.load(activeProfile)}
             studio?.tab=tab
@@ -197,7 +201,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
         let author=NSMutableAttributedString(string:"Conlin · GitHub 主页")
         author.addAttribute(.link,value:URL(string:"https://github.com/Conlin-Git")!,range:NSRange(location:0,length:author.length))
         NSApp.activate(ignoringOtherApps:true)
-        NSApp.orderFrontStandardAboutPanel(options:[.applicationName:"DeskMate",.credits:author,
+        NSApp.orderFrontStandardAboutPanel(options:[.applicationName:"Misaka",.credits:author,
             NSApplication.AboutPanelOptionKey(rawValue:"Copyright"):"© 2026 Conlin · Mixamo 动作来源见使用说明"])
     }
     func feedURLString(for updater:SPUUpdater)->String? {configuredFeed}
