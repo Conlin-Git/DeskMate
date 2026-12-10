@@ -215,10 +215,9 @@ final class Character {
             }
             let shaped = mesh.name=="character" ? try bytes("character.figure") : vertices
             guard shaped.count==vertices.count else {throw PetError("角色比例网格不完整")}
-            var sources = [source(shaped,.vertex,3,4,0,32),source(shaped,.normal,3,4,12,32),
+            let sources = [source(shaped,.vertex,3,4,0,32),source(shaped,.normal,3,4,12,32),
                                                 source(vertices,.texcoord,2,4,24,32)]
             if mesh.name == "character" {
-                sources.append(Appearance.bindCoordinates(vertices: vertices))
                 weights = weights.withUnsafeBytes { Data(bytes: $0.baseAddress!, count: $0.count) }
                 ids = ids.withUnsafeBytes { Data(bytes: $0.baseAddress!, count: $0.count) }
                 bindEyes(vertices: vertices, weights: &weights, indices: &ids, head: headIndex, driver: bones.count)
@@ -231,7 +230,6 @@ final class Character {
             mat.isDoubleSided = true
             if mesh.name=="character" {
                 guard let tex=NSImage(contentsOf:resources.appendingPathComponent("uniform.jpg")) else { throw PetError("角色贴图缺失") }
-                mat.shaderModifiers = Appearance.colors
                 mat.diffuse.contents = tex
                 mat.diffuse.contentsTransform=SCNMatrix4MakeScale(1,-1,1)
                 mat.diffuse.wrapS = .repeat; mat.diffuse.wrapT = .repeat
@@ -331,7 +329,7 @@ final class Character {
     }
 
     var gazeOrigin: SIMD3<Float> {
-        let point = eyeBindInverse * SIMD4<Float>(0.0008, 1.072, 0.0414, 1)
+        let point = eyeBindInverse * SIMD4<Float>(0, 1.055, 0.037, 1)
         return SIMD3(point.x, point.y, point.z)
     }
 

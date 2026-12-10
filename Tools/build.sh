@@ -31,6 +31,7 @@ else
     cp Assets/catalog.json "$CONTENTS/Resources/"
     rm -r "$extracted"
 fi
+unzip -qo Assets/MisakaModel.zip -d "$CONTENTS/Resources"
 swiftc -O -module-cache-path "$BUILD/swift-cache" Tools/figure.swift -o "$BUILD/figure"
 "$BUILD/figure" "$CONTENTS/Resources"
 cp Info.plist "$CONTENTS/"

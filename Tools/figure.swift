@@ -8,7 +8,7 @@ struct Joint: Codable {
 }
 struct Clip: Codable { let name:String, offset:Int, frames:Int; var lift:[Float]? }
 struct Mesh: Codable { let name:String, vertices:Int, triangles:Int }
-struct Rig: Codable { var bones:[Joint]; var clips:[Clip]; let meshes:[Mesh] }
+struct Rig: Codable { var bones:[Joint]; var clips:[Clip]; var meshes:[Mesh] }
 let folder=URL(fileURLWithPath:CommandLine.arguments[1])
 func file(_ name:String)->URL {folder.appendingPathComponent(name)}
 func floats(_ name:String)throws->[Float] {
@@ -32,10 +32,23 @@ let indices=Dictionary(uniqueKeysWithValues:joints.indices.map{(joints[$0].name,
 func joint(_ role:String)->Int {indices["mixamorig:"+role]!}
 let hips=joint("Hips"), coin=indices["Coin_Prop"]!, seat=indices["Seat_Prop"]!
 let bind=joints.map {matrix($0.inverse).inverse}
+struct Registration: Decodable {
+    let vertices: Int
+    let triangles: Int
+    let positions: [[Float]]
+}
+// Joint positions come from the Mixamo skin fitted to the regenerated model.
+// The existing clips keep their canonical joint axes and prop channels.
+let registration = try JSONDecoder().decode(Registration.self, from: Data(contentsOf: file("registration.json")))
+precondition(registration.positions.count == joints.count && registration.positions.allSatisfy { $0.count == 3 })
+guard let body = rig.meshes.firstIndex(where: { $0.name == "character" }) else { fatalError("缺少美琴网格") }
+rig.meshes[body] = Mesh(name:"character", vertices:registration.vertices, triangles:registration.triangles)
+let fitted = registration.positions.map { vec($0, 0) }
 let raw=try floats("character.vertex")
+precondition(raw.count == registration.vertices * 8)
 let ys=stride(from:1,to:raw.count,by:8).map{raw[$0]}
 let sole=ys.min()!, crown=ys.max()!, height=crown-sole
-let hipY=bind[hips][3].y, ankle=bind[joint("LeftFoot")][3].y, thigh=bind[joint("LeftUpLeg")][3].y
+let hipY=fitted[hips].y, ankle=fitted[joint("LeftFoot")].y, thigh=fitted[joint("LeftUpLeg")].y
 let targetHip=sole+height*(sqrt(Float(5))-1)/2
 let scale=(crown-targetHip)/(crown-hipY), extra=height*(1-scale)
 func shape(_ point:SIMD3<Float>)->SIMD3<Float> {
@@ -49,7 +62,7 @@ for i in stride(from:0,to:verts.count,by:8) {
     var shaped=shape(p)
     // Give the leather vamp and toe a readable silhouette below the sock cuff.
     let cuff=max(0,min(1,(ankle-p.y)/0.025))
-    let foot=bind[joint(p.x>0 ? "LeftFoot":"RightFoot")][3]
+    let foot=fitted[joint(p.x>0 ? "LeftFoot":"RightFoot")]
     shaped.x += (p.x-foot.x)*0.12*cuff
     shaped.z += (p.z-foot.z)*0.18*cuff
     shaped.y += 0.16*min(max(0,p.y-sole),0.045)*cuff
@@ -59,8 +72,10 @@ for i in stride(from:0,to:verts.count,by:8) {
     put(simd_normalize(SIMD3(n.x/scale,n.y/stretch,n.z/scale)),&verts,i+3)
 }
 try write(verts,"character.figure")
-let newBind=bind.map { m -> simd_float4x4 in
-    var v=m;v[3]=SIMD4(shape(SIMD3(m[3].x,m[3].y,m[3].z)),1);return v
+let newBind = bind.indices.map { index -> simd_float4x4 in
+    var result = bind[index]
+    result[3] = SIMD4(shape(fitted[index]), 1)
+    return result
 }
 var shifts=[SIMD3<Float>]()
 for i in joints.indices {
@@ -93,9 +108,14 @@ let corrections=[joint("RightArm"):simd_quatf(angle:0.27,axis:z),
 func bake(_ values:inout [Float],_ clip:Clip) {
     var oldWorld=Array(repeating:matrix_identity_float4x4,count:count),newWorld=oldWorld
     var clearance=[Float]()
+    let cloth = joints.indices.filter { joints[$0].name.hasPrefix("SkirtFollow_") || joints[$0].name.hasPrefix("SkirtBack_") }
+    let followsHand = clip.name == "CoinToss" || clip.name == "CoinFlick"
+    let guides = clip.name == "SideSit" ? cloth : (followsHand ? [coin] : [])
+    let anchor = followsHand ? joint("RightHand") : hips
+    let evaluated = guides.isEmpty ? legs : Array(joints.indices)
     for frame in 0..<clip.frames {
         let base=clip.offset+frame*count*10
-        for i in legs {
+        for i in evaluated {
             let p=joints[i].parent, local=trs(values,base+i*10)
             oldWorld[i]=p<0 ? local:oldWorld[p]*local
         }
@@ -118,9 +138,21 @@ func bake(_ values:inout [Float],_ clip:Clip) {
             let k=base+i*10
             put(vec(values,k)*scale+shifts[i],&values,k)
         }
-        for i in legs {
+        for i in evaluated {
             let p=joints[i].parent,local=trs(values,base+i*10)
             newWorld[i]=p<0 ? local:newWorld[p]*local
+        }
+        // These channels were authored in world space. Restore their offsets
+        // from the fitted pelvis or hand after changing the limb lengths.
+        for i in guides {
+            let offset = oldWorld[i][3] - oldWorld[anchor][3]
+            var point = newWorld[anchor][3] + offset * scale
+            if joints[i].name.hasPrefix("SkirtFollow_") {
+                point += SIMD4<Float>(0, 0.014, 0.014, 0)
+            }
+            let parent = joints[i].parent
+            let local = parent < 0 ? point : newWorld[parent].inverse * point
+            put(SIMD3(local.x, local.y, local.z), &values, base+i*10)
         }
         // Retain the source clip's foot contact and jump height, even with bent knees.
         let low=supports.map{oldWorld[$0][3].y}.min()!
