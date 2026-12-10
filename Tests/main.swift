@@ -40,6 +40,30 @@ do {
         let index=joint("RightHandIndex4"), middle=joint("RightHandMiddle4")
         try check(simd_distance(index,middle)>0.02 && min(index.y,middle.y)>joint("RightHandRing4").y,"比耶两指分开，其余手指收拢")
     }
+    // Measure the skinned coin's centre, not its rotating off-centre pivot.
+    let tokenNode = c.root.childNode(withName:"coin", recursively:false)!
+    let tokenIndex = c.info.bones.firstIndex { $0.name=="Coin_Prop" }!
+    let bounds = tokenNode.geometry!.boundingBox
+    let center = (SIMD3<Float>(bounds.min) + SIMD3<Float>(bounds.max)) * 0.5
+    let inverse = c.info.bones[tokenIndex].inverse
+    let bindInverse = inverse.withUnsafeBytes { $0.loadUnaligned(as:simd_float4x4.self) }
+    let localCenter = bindInverse * SIMD4(center,1)
+    let support = joint("RightFoot"), rear = joint("LeftFoot"), waistHand = joint("LeftHand")
+    var heights: [Float] = []
+    for frame in 0...57 {
+        c.apply(c.sample(.coinToss, Double(frame)/30))
+        try check(simd_distance(joint("RightFoot"),support)<0.001 && simd_distance(joint("LeftFoot"),rear)<0.001 &&
+                  simd_distance(joint("LeftHand"),waistHand)<0.004,"抛币全程保持交叉步和叉腰")
+        let token = c.bones[tokenIndex].simdWorldTransform * localCenter
+        heights.append(token.y)
+        if frame <= 17 || frame >= 44 {
+            try check(simd_distance(SIMD3(token.x,token.y,token.z),joint("RightHandThumb4"))<0.008,"持币和接回时硬币与拇指接触")
+        }
+    }
+    let flight = Array(heights[17...44]), peak = flight.firstIndex(of:flight.max()!)!
+    try check(flight[peak]-max(flight.first!,flight.last!)>0.25 &&
+              flight[..<peak].enumerated().allSatisfy { $0.element < flight[$0.offset+1] } &&
+              zip(flight.dropFirst(peak),flight.dropFirst(peak+1)).allSatisfy { $0 > $1 },"硬币上抛后一次回落")
     view.zoom=1.3;view.updateCamera()
     try check(view.cameraNode.camera!.orthographicScale==PetView.desktopProjectionHeight/2,"桌面放大保留脚底取景")
     view.preview=true;view.updateCamera()

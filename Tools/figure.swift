@@ -193,7 +193,7 @@ func bake(_ values:inout [Float],_ clip:Clip) {
     var oldWorld=Array(repeating:matrix_identity_float4x4,count:count),newWorld=oldWorld
     var clearance=[Float]()
     let cloth = joints.indices.filter { joints[$0].name.hasPrefix("SkirtFollow_") || joints[$0].name.hasPrefix("SkirtBack_") }
-    let followsHand = clip.name == "CoinToss" || clip.name == "CoinFlick"
+    let followsHand = clip.name == "CoinFlick"
     let guides = clip.name == "SideSit" ? cloth : (followsHand ? [coin] : [])
     let anchor = followsHand ? joint("RightHand") : hips
     let evaluated = guides.isEmpty ? legs : Array(joints.indices)
@@ -240,8 +240,75 @@ func bake(_ values:inout [Float],_ clip:Clip) {
         rig.clips[index].lift=clearance.map{($0-low)/(high-low)}
     }
 }
+// Compose the toss after both source clips have been fitted. Keep its entire
+// throwing arm, including the thumb flick and the closing fingers on the catch.
+func bakeToss(_ values: inout [Float], stance: Clip, toss: Clip) {
+    let stride = count * 10
+    let shoulder = joint("RightShoulder"), arm = joint("RightArm"), thumb = joint("RightHandThumb4")
+    var throwing = Set([shoulder])
+    for i in joints.indices where throwing.contains(joints[i].parent) { throwing.insert(i) }
+    let body = joints.indices.filter { !throwing.contains($0) && $0 != coin }
+    let release = Int((Float(toss.frames-1) * 0.30).rounded())
+    let caught = Int((Float(toss.frames-1) * 0.77).rounded())
+    let openArm = simd_quatf(angle: 0.20, axis: SIMD3(0,0,1)) *
+                  simd_quatf(angle: -0.48, axis: SIMD3(0,1,0))
+    let presentForearm = simd_quatf(angle: -0.6, axis: SIMD3(0,0,1)) *
+                         simd_quatf(angle: -0.90, axis: SIMD3(0,1,0))
+    let adjustments = [arm: openArm, joint("RightForeArm"): presentForearm]
+    var handContacts: [SIMD3<Float>] = []
+    var world = Array(repeating: matrix_identity_float4x4, count: count)
+    var orientations = Array(repeating: simd_quatf(real: 1, imag: .zero), count: count)
+    for frame in 0..<toss.frames {
+        let base = toss.offset + frame * stride
+        let stanceFrame = frame * (stance.frames-1) / (toss.frames-1)
+        for i in body {
+            let source = stance.offset + stanceFrame * stride + i*10
+            let target = base + i*10
+            for k in 0..<10 { values[target+k] = values[source+k] }
+        }
+        for i in joints.indices {
+            let k = base+i*10, parent = joints[i].parent
+            let rotation = simd_quatf(ix: values[k+3], iy: values[k+4], iz: values[k+5], r: values[k+6])
+            let parentRotation = parent < 0 ? simd_quatf(real: 1, imag: .zero) : orientations[parent]
+            var localRotation = rotation
+            if let adjustment = adjustments[i] {
+                localRotation = simd_normalize(parentRotation.inverse * adjustment * parentRotation * rotation)
+                for c in 0..<4 { values[k+3+c] = localRotation.vector[c] }
+            }
+            orientations[i] = parentRotation * localRotation
+            let local = trs(values,k)
+            world[i] = parent < 0 ? local : world[parent] * local
+        }
+        let tip = world[thumb][3]
+        handContacts.append(SIMD3(tip.x, tip.y+0.004, tip.z))
+    }
+
+    // The shaped coin's vertices are offset from its bone pivot. Rotate it
+    // about its visible centre so the spin cannot introduce a second arc.
+    precondition(joints[coin].parent < 0)
+    var center = SIMD3<Float>.zero
+    for i in Swift.stride(from: 0, to: token.count, by: 8) { center += vec(token,i) }
+    center /= Float(token.count/8)
+    let pivotOffset = newBind[coin].inverse * SIMD4(center,1)
+    for frame in 0..<toss.frames {
+        let k = toss.offset + frame*stride + coin*10
+        let t = max(0, min(1, Float(frame-release)/Float(caught-release)))
+        var position = handContacts[frame]
+        if frame > release && frame < caught {
+            position = handContacts[release]*(1-t) + handContacts[caught]*t
+            position.y += 4*t*(1-t)*0.30
+        }
+        let spin = simd_quatf(angle: 0.55 + 4 * Float.pi * t, axis: SIMD3(1,0,0))
+        let offset = SIMD3(pivotOffset.x,pivotOffset.y,pivotOffset.z) * vec(values,k+7)
+        put(position - spin.act(offset), &values, k)
+        for c in 0..<4 { values[k+3+c] = spin.vector[c] }
+    }
+}
 var motion=try floats("motion.bin")
 for clip in rig.clips {bake(&motion,clip)}
+guard let stance = rig.clips.first(where: { $0.name == "CrossPeace" }),
+      let toss = rig.clips.first(where: { $0.name == "CoinToss" }) else { fatalError("缺少交叉步或抛硬币动作") }
+bakeToss(&motion, stance: stance, toss: toss)
 try write(motion,"motion.bin")
 for url in try FileManager.default.contentsOfDirectory(at:file("Motions"),includingPropertiesForKeys:nil) where url.pathExtension=="clip" {
     let name="Motions/"+url.lastPathComponent
