@@ -1,0 +1,118 @@
+import AppKit
+import SQLite3
+
+struct Profile: Codable, Identifiable {
+    let id:String
+    var name:String
+    var pinnedAction:String?
+    var slots=["Breathing_Idle","Waving","Agreeing","Clap","Arm_Stretching","Catwalk_Walk","Jump","Pointing_Forward"]
+    var reminder=7, yaw:Float=0, zoom:Double=1, mapping:[String:Int]=[:]
+    static let original=Profile(id:"original",name:"御坂美琴")
+}
+struct PetTask:Identifiable,Codable,Equatable {
+    var id=UUID().uuidString
+    var title:String
+    var due:Date?
+    var done=false
+    var delivered=false
+    init(title:String,due:Date?) {self.title=title;self.due=due}
+}
+final class TaskDatabase {
+    private var db:OpaquePointer?
+    init(_ url:URL)throws {
+        guard sqlite3_open(url.path,&db)==SQLITE_OK else {throw PetError("无法打开待办数据库")}
+        try execute("CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, body BLOB NOT NULL)")
+    }
+    deinit {sqlite3_close(db)}
+    private func execute(_ sql:String)throws {
+        guard sqlite3_exec(db,sql,nil,nil,nil)==SQLITE_OK else {throw PetError(String(cString:sqlite3_errmsg(db)))}
+    }
+    func load()throws->[PetTask] {
+        var statement:OpaquePointer?
+        guard sqlite3_prepare_v2(db,"SELECT body FROM tasks ORDER BY rowid",-1,&statement,nil)==SQLITE_OK else {throw PetError("无法读取待办")}
+        defer {sqlite3_finalize(statement)}
+        var rows:[PetTask]=[]
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                guard let p=sqlite3_column_blob(statement,0) else {throw PetError("待办记录为空")}
+                rows.append(try JSONDecoder().decode(PetTask.self,from:Data(bytes:p,count:Int(sqlite3_column_bytes(statement,0)))))
+            case SQLITE_DONE:return rows
+            default:throw PetError("读取待办失败")
+            }
+        }
+    }
+    func set(_ task:PetTask,delete:Bool=false)throws {
+        let sql=delete ? "DELETE FROM tasks WHERE id=?":"INSERT INTO tasks(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body"
+        var st:OpaquePointer?
+        guard sqlite3_prepare_v2(db,sql,-1,&st,nil)==SQLITE_OK else {throw PetError("无法准备写入")}
+        defer {sqlite3_finalize(st)}
+        let copy=unsafeBitCast(-1,to:sqlite3_destructor_type.self)
+        sqlite3_bind_text(st,1,task.id,-1,copy)
+        if !delete {let data=try JSONEncoder().encode(task);_ = data.withUnsafeBytes {sqlite3_bind_blob(st,2,$0.baseAddress,Int32($0.count),copy)}}
+        guard sqlite3_step(st)==SQLITE_DONE else {throw PetError(String(cString:sqlite3_errmsg(db)))}
+    }
+}
+
+final class Library:ObservableObject {
+    let directory:URL, database:TaskDatabase
+    private let defaults:UserDefaults
+    @Published private(set) var profiles:[Profile]
+    @Published private(set) var active:String
+    @Published private(set) var tasks:[PetTask]
+    @Published var error=""
+    @Published var importing=false
+    @Published var hourly:Bool {didSet{defaults.set(hourly,forKey:"hourly");onSchedule?()}}
+    @Published var hourlyText:String {didSet{defaults.set(hourlyText,forKey:"hourlyText")}}
+    var onSchedule:(()->Void)?, onChangeTask:((PetTask,Bool)->Void)?
+    init(directory:URL,defaults:UserDefaults = .standard)throws {
+        self.directory=directory;self.defaults=defaults
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        database=try TaskDatabase(directory.appendingPathComponent("tasks.sqlite"))
+        tasks=try database.load()
+        let all=defaults.data(forKey:"profiles").flatMap{try? JSONDecoder().decode([Profile].self,from:$0)} ?? [.original]
+        profiles=all;active=defaults.string(forKey:"activeProfile") ?? "original"
+        hourly=defaults.bool(forKey:"hourly");hourlyText=defaults.string(forKey:"hourlyText") ?? "起来走走，看看远处。"
+    }
+    func profile(_ id:String)->Profile {profiles.first(where:{$0.id==id}) ?? .original}
+    func save(_ p:Profile) {
+        if let i=profiles.firstIndex(where:{$0.id==p.id}) {profiles[i]=p} else {profiles.append(p)}
+        defaults.set(try? JSONEncoder().encode(profiles),forKey:"profiles")
+    }
+    func select(_ id:String){active=id;defaults.set(id,forKey:"activeProfile")}
+    func folder(_ id:String)->URL {directory.appendingPathComponent("Models").appendingPathComponent(id)}
+    func importFile(_ url:URL,completion:@escaping (Profile)->Void) {
+        guard !importing else{return}
+        importing=true
+        let profile=Profile(id:UUID().uuidString,name:url.deletingPathExtension().lastPathComponent)
+        let destination=folder(profile.id)
+        let staging=destination.appendingPathExtension("partial")
+        DispatchQueue.global(qos:.userInitiated).async {
+            do {
+                let fm=FileManager.default
+                try fm.createDirectory(at:staging,withIntermediateDirectories:true)
+                guard let exe=Bundle.main.url(forAuxiliaryExecutable:"import-fbx") else {throw PetError("缺少 FBX 导入器")}
+                let p=Process(), pipe=Pipe();p.executableURL=exe;p.arguments=[url.path,staging.path];p.standardError=pipe
+                try p.run()
+                let diagnostic=pipe.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                guard p.terminationStatus==0 else {throw PetError(String(data:diagnostic,encoding:.utf8) ?? "导入失败")}
+                _ = try ImportedModel(directory:staging)
+                try fm.moveItem(at:staging,to:destination)
+                DispatchQueue.main.async{self.save(profile);self.importing=false;completion(profile)}
+            } catch {
+                try? FileManager.default.removeItem(at:staging)
+                DispatchQueue.main.async{self.error=error.localizedDescription;self.importing=false}
+            }
+        }
+    }
+    @discardableResult func set(_ task:PetTask,delete:Bool=false)->Bool {
+        do {
+            try database.set(task,delete:delete)
+            if delete {tasks.removeAll{$0.id==task.id}}
+            else if let i=tasks.firstIndex(where:{$0.id==task.id}) {tasks[i]=task}
+            else {tasks.append(task)}
+            onChangeTask?(task,delete);onSchedule?();return true
+        } catch {self.error=error.localizedDescription;return false}
+    }
+}

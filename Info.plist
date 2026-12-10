@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>桌伴</string>
+	<key>CFBundleExecutable</key>
+	<string>MisakaPet</string>
+	<key>CFBundleIconFile</key>
+	<string>PetIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.misaka.desktop-pet</string>
+	<key>CFBundleName</key>
+	<string>桌伴</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>2.0.1</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>御坂美琴动作指令</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>misakapet</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>21</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Conlin</string>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/Conlin-Git/DeskMate/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>ZTLU/Hb3hkJqDbqQWzT+2NbOBYkgGLgUlNZaDqvL2oE=</string>
+</dict>
+</plist>

@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+BUILD="${DESKMATE_BUILD_DIR:-$PWD/Build}"
+APP="$BUILD/桌伴.app"
+CONTENTS="$APP/Contents"
+mkdir -p "$CONTENTS"/{MacOS,Resources,Frameworks} "$BUILD/swift-cache"
+clang -mmacosx-version-min=13 -O2 -c Vendor/ufbx/ufbx.c -o "$BUILD/ufbx.o"
+clang++ -mmacosx-version-min=13 -std=c++17 -fobjc-arc -O2 -IVendor/ufbx Native/import.mm "$BUILD/ufbx.o" -framework Foundation -o "$CONTENTS/MacOS/import-fbx"
+ditto Vendor/Sparkle/Sparkle.framework "$CONTENTS/Frameworks/Sparkle.framework"
+swiftc -O -target arm64-apple-macos13.0 -module-cache-path "$BUILD/swift-cache" -F Vendor/Sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks -lsqlite3 Sources/*.swift -o "$CONTENTS/MacOS/MisakaPet"
+if [[ -f Assets/pet.json ]]; then
+    ditto Assets "$CONTENTS/Resources"
+else
+    # A fresh checkout uses the same embedded model and motions as the released app.
+    archive="${DESKMATE_ASSET_ZIP:-$BUILD/DeskMate-2.0.0.zip}"
+    if [[ ! -f "$archive" ]]; then
+        tmp=$(mktemp "$BUILD/assets.XXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        curl -fL --retry 3 https://github.com/Conlin-Git/DeskMate/releases/download/v2.0.0/DeskMate-2.0.0.zip -o "$tmp"
+        echo "94c7242e65f5ef2bac3607fc1656c18d9747805b3bf2d358a098beee378cf0f5  $tmp" | shasum -a 256 -c -
+        mv "$tmp" "$archive"
+    else
+        echo "94c7242e65f5ef2bac3607fc1656c18d9747805b3bf2d358a098beee378cf0f5  $archive" | shasum -a 256 -c -
+    fi
+    extracted=$(mktemp -d "$BUILD/resources.XXXXXX")
+    ditto -x -k "$archive" "$extracted"
+    resources="$extracted/桌伴.app/Contents/Resources"
+    cp "$resources"/{*.bone,*.tri,*.vertex,*.weight,motion.bin,pet.json,uniform.jpg} "$CONTENTS/Resources/"
+    ditto "$resources/Motions" "$CONTENTS/Resources/Motions"
+    cp Assets/catalog.json "$CONTENTS/Resources/"
+    rm -r "$extracted"
+fi
+cp Info.plist "$CONTENTS/"
+cp PetIcon.icns 使用说明.txt "$CONTENTS/Resources/"
+cp Vendor/ufbx/LICENSE "$CONTENTS/Resources/ufbx-LICENSE.txt"
+cp Vendor/Sparkle/LICENSE "$CONTENTS/Resources/Sparkle-LICENSE.txt"
+codesign --force --sign - "$CONTENTS/MacOS/import-fbx"
+codesign --force --sign - "$APP"
+codesign --verify --deep --strict "$APP"

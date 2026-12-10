@@ -1,0 +1,113 @@
+// Runs inside a disposable validation app, uses an isolated database and preferences.
+import SceneKit
+import Metal
+import SwiftUI
+
+func check(_ ok:Bool,_ text:String)throws {if !ok {throw PetError("验证失败 · "+text)}}
+func capture(_ view:PetView,_ file:URL)throws {
+    guard let gpu=MTLCreateSystemDefaultDevice() else {throw PetError("需要 Metal 设备渲染样张")}
+    let renderer=SCNRenderer(device:gpu,options:nil);renderer.scene=view.scene;renderer.pointOfView=view.pointOfView
+    let img=renderer.snapshot(atTime:0,with:CGSize(width:420,height:460),antialiasingMode:.multisampling2X)
+    guard let t=img.tiffRepresentation,let rep=NSBitmapImageRep(data:t),let data=rep.representation(using:.png,properties:[:]) else {throw PetError("渲染失败")}
+    try data.write(to:file)
+}
+do {
+    let args=CommandLine.arguments
+    guard args.count==5 else {throw PetError("参数：标准角色缓存、异名缓存、静态缓存、验证输出目录")}
+    let dirs=args.dropFirst().map{URL(fileURLWithPath:$0)}
+    let out=dirs[3]
+    try FileManager.default.createDirectory(at:out,withIntermediateDirectories:true)
+    _=NSApplication.shared
+    let c=try Character(resources:Bundle.main.resourceURL!)
+    let view=PetView(character:c)
+    let model=try ImportedModel(directory:dirs[0])
+    view.show(model,profile:.original)
+    try check(model.canAnimate,"标准骨架自动映射")
+    try check(PetAction.allCases.count==32,"32 个动作")
+    for a in PetAction.allCases {
+        try c.prepare(a)
+        try check(c.duration(a)>0,a.title)
+        let pose=c.sample(a,c.duration(a)*0.5)
+        try check(pose.allSatisfy{$0.position.x.isFinite && $0.rotation.real.isFinite},a.title+" 姿态")
+    }
+    // Measure the rendered head in model space, including all animated parents.
+    c.apply(c.rest)
+    let bindForward=c.head.simdWorldOrientation.inverse.act(SIMD3<Float>(0,0,1))
+    for key in ["Run","Clap","Standing_Clap","Catwalk_Idle","Catwalk_Walk","Jump","Annoyed"] {
+        let action=PetAction(rawValue:key)!
+        try c.prepare(action)
+        var turns:[Float]=[], elevations:[Float]=[]
+        for frame in 0...60 {
+            c.apply(c.sample(action,c.duration(action)*Double(frame)/60))
+            let forward=c.head.simdWorldOrientation.act(bindForward)
+            let elevation=asin(min(1,max(-1,forward.y)))*180 / .pi
+            elevations.append(elevation);turns.append(atan2(forward.x,forward.z)*180 / .pi)
+            try check(elevation >= -0.1 && elevation < (key=="Jump" ? 7.2:3.1),key+" 动作视线")
+        }
+        if key=="Annoyed" {try check(turns.max()! - turns.min()! > 40,"摇头保留左右幅度")}
+        if key=="Jump" {try check(elevations.max()! > 6 && elevations.min()! < 3,"跳跃随腾空轻抬头")}
+        if key=="Catwalk_Walk" {try check(turns.contains(where:{abs($0)>150}),"模特转身时仍朝行进方向")}
+    }
+    let cycle=Player(c)
+    cycle.play(.run,at:0,repeating:true)
+    for t in [1.0,15.0,32.5,90.0] {cycle.tick(t);try check(cycle.action == .run && cycle.repeating,"固定跑步跨过自动间隔")}
+    let clap=PetAction(rawValue:"Standing_Clap")!
+    cycle.play(clap,at:91,repeating:true);cycle.tick(130)
+    try check(cycle.action==clap,"切换到其他固定动作")
+    cycle.returnToIdle(at:131);cycle.tick(132)
+    try check(cycle.action==nil && !cycle.repeating,"恢复待机")
+    cycle.play(.jump,at:147);cycle.tick(160)
+    try check(cycle.action==nil && !cycle.repeating,"自动与预览仍单次播放")
+    let t=ProcessInfo.processInfo.systemUptime
+    let arm=model.nodes[model.mapping["RightForeArm"]!]
+    let neutral=arm.simdWorldOrientation
+    try capture(view,out.appendingPathComponent("导入待机.png"))
+    for (i,key) in ["Waving","Air_Squat","Catwalk_Walk"].enumerated() {
+        let a=PetAction(rawValue:key)!,start=t+Double(i)*30
+        view.play(a,at:start);view.tick(start+0.34+c.duration(a)*0.42)
+        try check(abs(simd_dot(neutral,arm.simdWorldOrientation))<0.99999,key+" 骨骼实际运动")
+        try capture(view,out.appendingPathComponent(key+".png"))
+    }
+    let alt=try ImportedModel(directory:dirs[1]);alt.bind(to:c,overrides:[:])
+    try check(!alt.canAnimate,"异名提示")
+    var custom:[String:Int]=[:]
+    for (role,name) in [("Hips","studioRig:Root"),("Head","studioRig:Face"),("LeftArm","studioRig:Link001")] {custom[role]=alt.info.nodes.firstIndex(where:{$0.name==name})}
+    alt.bind(to:c,overrides:custom);try check(alt.canAnimate,"手动修复骨骼映射")
+    alt.apply(source:c)
+    let fixed=try ImportedModel(directory:dirs[2]);view.show(fixed,profile:.original)
+    try check(!view.animated,"无骨骼静态展示")
+    try capture(view,out.appendingPathComponent("静态模型.png"))
+    print("第一阶段通过：真实 FBX、异名映射和静态模型；动作渲染已保存。")
+    let prefs=UserDefaults(suiteName:UUID().uuidString)!
+    let db=out.appendingPathComponent(UUID().uuidString)
+    let lib=try Library(directory:db,defaults:prefs)
+    var p=Profile(id:"qa",name:"样本");p.yaw=1.27;p.zoom=0.9;p.reminder=4;p.pinnedAction="Run";p.slots[1]="Air_Squat"
+    lib.save(p);lib.select(p.id)
+    let again=try Library(directory:db,defaults:prefs)
+    try check(again.profile(again.active).slots.count==8 && again.profile(again.active).yaw==p.yaw && again.profile(again.active).reminder==4 && again.profile(again.active).pinnedAction=="Run","角色设置持久化")
+    try check(PetAction.command(URL(string:"misakapet://action/HairBrush")!) == .hair,"旧版指令")
+    lib.select("original")
+    let native=try Studio(library:lib,resources:Bundle.main.resourceURL!)
+    let settings=SettingsView(studio:native,library:lib,notify:{},update:{},about:{})
+    let w=NSWindow(contentRect:NSRect(x:0,y:0,width:700,height:540),styleMask:[.titled],backing:.buffered,defer:false)
+    w.contentView=NSHostingView(rootView:settings)
+    w.contentView?.layoutSubtreeIfNeeded()
+    try check(w.contentView!.fittingSize.width>=650,"设置窗口布局")
+    print("第二阶段通过：32 个可采样动作、八个槽位、视角和旧版指令。")
+    let reminder=Reminders(lib)
+    var events:[[PetTask]]=[];reminder.onFire={tasks,_ in events.append(tasks)}
+    let now=Date()
+    var task=PetTask(title:"审核设计",due:now.addingTimeInterval(-2))
+    let second=PetTask(title:"喝水",due:now.addingTimeInterval(-1))
+    lib.set(task);lib.set(second);reminder.fire(now:now);reminder.fire(now:now)
+    try check(events.count==1 && events[0].count==2,"合并到期，重复唤醒去重")
+    task.due=now.addingTimeInterval(600);task.delivered=false;lib.set(task);reminder.fire(now:now.addingTimeInterval(601))
+    try check(events.count==2,"稍后十分钟")
+    task.done=true;lib.set(task);lib.set(second,delete:true)
+    let reload=try Library(directory:db,defaults:prefs)
+    try check(reload.tasks.count==1 && reload.tasks[0].done,"完成删除与重启")
+    lib.hourly=true;lib.hourlyText="抬头休息";reminder.fire(now:Reminders.upcomingHour(now)!)
+    try check(events.count==3 && events.last?.count==0,"整点文案")
+    print("第三阶段通过：SQLite 增改完成删除、合并补提醒、去重、推迟和整点。")
+    print("PASS")
+} catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}

@@ -1,0 +1,430 @@
+import AppKit
+import SceneKit
+import simd
+
+struct PetAction: RawRepresentable, Hashable {
+    let rawValue: String
+    init?(rawValue: String) {
+        guard Self.titles[rawValue] != nil else { return nil }
+        self.rawValue = rawValue
+    }
+    private init(_ key: String) { rawValue = key }
+    static let coinToss = Self("CoinToss"), coinFlick = Self("CoinFlick"), run = Self("Run"), sit = Self("SideSit")
+    static let peace = Self("CrossPeace"), jump = Self("Jump"), clap = Self("Clap"), hair = Self("HairBrush")
+    static let annoyed = Self("Annoyed"), kick = Self("VendingKick")
+    static let titles: [String:String] = {
+        var titles = ["CoinToss":"抛硬币","CoinFlick":"发射硬币","Run":"跑步","SideSit":"侧坐",
+                      "CrossPeace":"交叉步比耶","Jump":"开心跳","Clap":"鼓掌","HairBrush":"撩头发",
+                      "Annoyed":"摇头","VendingKick":"短踢"]
+        if let url = Bundle.main.url(forResource:"catalog", withExtension:"json"),
+           let data = try? Data(contentsOf:url), let extra = try? JSONDecoder().decode([String:String].self, from:data) {
+            titles.merge(extra) { current,_ in current }
+        }
+        return titles
+    }()
+    static let allCases = titles.keys.sorted().map { Self($0) }
+    var title: String { Self.titles[rawValue] ?? rawValue }
+    static func command(_ url: URL) -> Self? {
+        guard url.scheme?.lowercased() == "misakapet", url.host?.lowercased() == "action",
+              url.pathComponents.count == 2 else { return nil }
+        let value = url.lastPathComponent
+        if value == "坐地侧坐" { return .sit }
+        return allCases.first { $0.rawValue.caseInsensitiveCompare(value) == .orderedSame || $0.title == value }
+    }
+}
+
+struct BoneInfo: Decodable { let name: String; let parent: Int; let rest, inverse: [Float] }
+struct ClipInfo: Decodable { let name: String; let offset, frames: Int }
+struct MeshInfo: Decodable { let name: String; let vertices, triangles: Int }
+struct RigInfo: Decodable { let bones: [BoneInfo]; let clips: [ClipInfo]; let meshes: [MeshInfo] }
+struct PetError: LocalizedError { let errorDescription: String?; init(_ s: String) { errorDescription = s } }
+
+struct Transform {
+    var position, scale: SIMD3<Float>
+    var rotation: simd_quatf
+    init(_ a: [Float], _ i: Int = 0) {
+        position = SIMD3(a[i],a[i+1],a[i+2])
+        rotation = simd_normalize(simd_quatf(ix:a[i+3],iy:a[i+4],iz:a[i+5],r:a[i+6]))
+        scale = SIMD3(a[i+7],a[i+8],a[i+9])
+    }
+    func blended(_ end: Self, _ t: Float) -> Self {
+        var result = self
+        result.position += (end.position-position)*t
+        result.scale += (end.scale-scale)*t
+        result.rotation = simd_slerp(rotation,end.rotation,t)
+        return result
+    }
+}
+
+// Unit-quaternion Hermite curves. Tangents lie in the tangent plane of each
+// key. Loop endpoints share neighbours so both orientation and velocity match.
+private struct PoseTangent {
+    var translation = SIMD3<Float>.zero
+    var rotation = SIMD4<Float>.zero
+    var scale = SIMD3<Float>.zero
+
+    init() {}
+    init(_ before: Transform, _ key: Transform, _ after: Transform) {
+        func slope(_ u: SIMD3<Float>, _ v: SIMD3<Float>) -> SIMD3<Float> {
+            var out = SIMD3<Float>.zero
+            for i in 0..<3 where u[i]*v[i] > 0 { out[i] = 2*u[i]*v[i]/(u[i]+v[i]) }
+            return out
+        }
+        translation = slope(key.position-before.position, after.position-key.position)
+        scale = slope(key.scale-before.scale, after.scale-key.scale)
+        let q = key.rotation.vector
+        let a = before.rotation.vector, b = after.rotation.vector
+        let tangent = ((simd_dot(b,q)<0 ? -b:b) - (simd_dot(a,q)<0 ? -a:a))*0.5
+        rotation = tangent - q*simd_dot(tangent,q)
+    }
+}
+
+// Calibrate a clip in model space, using the bind pose to identify the face's
+// optical axis. Bone-local +Z is not necessarily the character's forward.
+private struct ActionGaze {
+    let chain:[Int]
+    let localForward:SIMD3<Float>
+    init(bones:[BoneInfo], head:Int) {
+        var indices=[head]
+        while let joint=indices.last, bones[joint].parent >= 0 {indices.append(bones[joint].parent)}
+        chain=indices.reversed()
+        let bind=chain.reduce(simd_quatf(real:1,imag:.zero)) {$0 * Transform(bones[$1].rest).rotation}
+        localForward=bind.inverse.act(SIMD3(0,0,1))
+    }
+    func fit(_ action:PetAction, pose:inout [Transform]) {
+        guard chain.count>=3 else{return}
+        let head=chain[chain.count-1], neck=chain[chain.count-2], hips=chain[0]
+        let parent=chain.dropLast(2).reduce(simd_quatf(real:1,imag:.zero)) {$0 * pose[$1].rotation}
+        let neckWorld=parent * pose[neck].rotation
+        let headWorld=neckWorld * pose[head].rotation
+        let face=simd_normalize(headWorld.act(localForward))
+        let deg=Float.pi/180
+        let pitch=asin(min(1,max(-1,face.y)))/deg
+        let yaw=atan2(face.x,face.z)
+        var aimYaw=yaw, aimPitch:Float
+        switch action.rawValue {
+        case "Run","Clap","Standing_Clap","Catwalk_Idle","Jump","Catwalk_Walk":
+            // Follow the runway turn; the other clips face the character's front.
+            let body=pose[hips].rotation.act(SIMD3(0,0,1))
+            let heading:Float=action.rawValue=="Catwalk_Walk" ? atan2(body.x,body.z):0
+            let delta=atan2(sin(yaw-heading),cos(yaw-heading))
+            aimYaw=heading+3*deg*tanh(delta/(16*deg))
+            aimPitch=1.4+1.4*tanh((pitch+8)/14)
+            if action == .jump {
+                // The baked hip rises about 12 cm above its standing height.
+                let height=min(1,max(0,(pose[hips].position.y-0.63)/0.12))
+                aimPitch=2+5*height
+            }
+        case "Annoyed":
+            aimPitch=0.8+0.8*tanh((pitch+20)/8)
+        case "Agreeing","Bashful","Throwing_Dice","Crouch_Idle_02_Looking_Around","Cocky_Head_Turn","Cheering","VendingKick":
+            // Keep the nod, glance or dip and lift its retargeted baseline.
+            aimPitch=pitch+min(18,max(0,-pitch*0.75))
+        case "CoinToss","CoinFlick","CrossPeace","HairBrush":
+            return // These hand-authored poses already use the level bind gaze.
+        default:
+            aimPitch=4*tanh((pitch+20)/15)
+        }
+        let angle=aimPitch*deg
+        let target=SIMD3(sin(aimYaw)*cos(angle),sin(angle),cos(aimYaw)*cos(angle))
+        let correction=simd_quatf(from:face,to:target)
+        let neckTarget=simd_slerp(simd_quatf(real:1,imag:.zero),correction,0.30)*neckWorld
+        pose[neck].rotation=parent.inverse*neckTarget
+        pose[head].rotation=neckTarget.inverse*correction*headWorld
+    }
+}
+
+final class Character {
+    let root = SCNNode()
+    let info: RigInfo
+    let bones: [SCNNode]
+    let clips: [PetAction:ClipInfo]
+    private let frames: [Transform]
+    private let tangents: [PoseTangent]
+    let rest: [Transform]
+    let eyes = SCNNode()
+    private let actionGaze:ActionGaze
+    let head: SCNNode
+    private var eyeBindInverse = matrix_identity_float4x4
+    let spineIndex: Int
+    private var lastPose: [Transform] = []
+    init(resources: URL) throws {
+        func bytes(_ name: String) throws -> Data {
+            try Data(contentsOf:resources.appendingPathComponent(name),options:.mappedIfSafe)
+        }
+        info = try JSONDecoder().decode(RigInfo.self,from:bytes("pet.json"))
+        let count = info.bones.count
+        let data = try bytes("motion.bin")
+        guard count > 0, data.count % (count*40) == 0 else { throw PetError("动作数据不完整") }
+        let values: [Float] = data.withUnsafeBytes { Array($0.bindMemory(to:Float.self)) }
+        frames = stride(from:0,to:values.count,by:10).map { Transform(values,$0) }
+        var dictionary = [PetAction:ClipInfo]()
+        for clip in info.clips {
+            guard let action = PetAction(rawValue:clip.name), clip.offset >= 0, clip.frames > 1,
+                  clip.offset % 10 == 0, clip.offset + clip.frames*count*10 <= values.count else {
+                throw PetError("无法读取动作片段")
+            }
+            dictionary[action] = clip
+        }
+        guard dictionary.count >= 10 else { throw PetError("缺少角色动作") }
+        var slopes = Array(repeating: PoseTangent(), count: frames.count)
+        for (action,clip) in dictionary {
+            let loop = action == .run
+            let last = clip.frames-1, base = clip.offset/10
+            for f in 0...last {
+                let prev = f>0 ? f-1 : (loop ? last-1 : 0)
+                let next = f<last ? f+1 : (loop ? 1 : last)
+                for b in 0..<count {
+                    slopes[base+f*count+b] = PoseTangent(frames[base+prev*count+b],
+                        frames[base+f*count+b],frames[base+next*count+b])
+                }
+            }
+        }
+        tangents=slopes
+        clips = dictionary
+        bones = info.bones.map { b in let n=SCNNode(); n.name=b.name; return n }
+        rest = info.bones.map { Transform($0.rest) }
+        spineIndex = info.bones.firstIndex { $0.name.hasSuffix(":Spine2") } ?? 0
+        for (i,b) in info.bones.enumerated() {
+            (b.parent < 0 ? root : bones[b.parent]).addChildNode(bones[i])
+        }
+        guard let headIndex = info.bones.firstIndex(where: { $0.name.hasSuffix(":Head") }) else {
+            throw PetError("角色缺少头部骨骼")
+        }
+        actionGaze=ActionGaze(bones:info.bones,head:headIndex)
+        head = bones[headIndex]
+        head.addChildNode(eyes)
+        apply(rest)
+        eyeBindInverse = head.simdWorldTransform.inverse
+        let inverse = info.bones.map { b -> NSValue in
+            func col(_ i: Int) -> SIMD4<Float> { SIMD4(b.inverse[i],b.inverse[i+1],b.inverse[i+2],b.inverse[i+3]) }
+            return NSValue(scnMatrix4:SCNMatrix4(simd_float4x4(columns:(col(0),col(4),col(8),col(12)))))
+        }
+        for mesh in info.meshes {
+            let n = mesh.vertices
+            let vertices = try bytes(mesh.name+".vertex"), triangles = try bytes(mesh.name+".tri")
+            var weights = try bytes(mesh.name+".weight"), ids = try bytes(mesh.name+".bone")
+            guard vertices.count==n*32, triangles.count==mesh.triangles*12,
+                  weights.count==16*n, ids.count==8*n else { throw PetError("角色网格不完整") }
+            func source(_ data:Data,_ kind:SCNGeometrySource.Semantic,_ number:Int,_ byteSize:Int,_ offset:Int,_ stride:Int,_ floating:Bool=true)->SCNGeometrySource {
+                SCNGeometrySource(data:data,semantic:kind,vectorCount:n,usesFloatComponents:floating,
+                                  componentsPerVector:number,bytesPerComponent:byteSize,dataOffset:offset,dataStride:stride)
+            }
+            var sources = [source(vertices,.vertex,3,4,0,32),source(vertices,.normal,3,4,12,32),
+                                                source(vertices,.texcoord,2,4,24,32)]
+            if mesh.name == "character" {
+                sources.append(Appearance.bindCoordinates(vertices: vertices))
+                weights = weights.withUnsafeBytes { Data(bytes: $0.baseAddress!, count: $0.count) }
+                ids = ids.withUnsafeBytes { Data(bytes: $0.baseAddress!, count: $0.count) }
+                bindEyes(vertices: vertices, weights: &weights, indices: &ids, head: headIndex, driver: bones.count)
+            }
+            let geometry = SCNGeometry(sources:sources,
+                elements:[SCNGeometryElement(data:triangles,primitiveType:.triangles,primitiveCount:mesh.triangles,bytesPerIndex:4)])
+            let mat = SCNMaterial()
+            mat.lightingModel = .blinn
+            mat.specular.contents = NSColor(calibratedWhite:0.055,alpha:1)
+            mat.isDoubleSided = true
+            if mesh.name=="character" {
+                guard let tex=NSImage(contentsOf:resources.appendingPathComponent("uniform.jpg")) else { throw PetError("角色贴图缺失") }
+                mat.shaderModifiers = Appearance.colors
+                mat.diffuse.contents = tex
+                mat.diffuse.contentsTransform=SCNMatrix4MakeScale(1,-1,1)
+                mat.diffuse.wrapS = .repeat; mat.diffuse.wrapT = .repeat
+                mat.diffuse.mipFilter = .linear
+            } else if mesh.name == "chair" {
+                mat.diffuse.contents = NSColor(srgbRed:0.51,green:0.33,blue:0.22,alpha:1)
+            } else { mat.diffuse.contents = NSColor(calibratedRed:0.84,green:0.57,blue:0.19,alpha:1) }
+            geometry.materials = [mat]
+            let node = SCNNode(geometry:geometry)
+            node.name = mesh.name
+            node.skinner = SCNSkinner(baseGeometry:geometry,bones:bones + [eyes],boneInverseBindTransforms:inverse + [inverse[headIndex]],
+                boneWeights:source(weights,.boneWeights,4,4,0,16),boneIndices:source(ids,.boneIndices,4,2,0,8,false))
+            root.addChildNode(node)
+        }
+    }
+    private var loadedAction: PetAction?
+    private var loadedFrames: [Transform] = []
+    func prepare(_ action:PetAction) throws {
+        if clips[action] != nil || loadedAction == action { return }
+        guard let url=Bundle.main.url(forResource:action.rawValue,withExtension:"clip",subdirectory:"Motions") else {throw PetError("缺少动作 "+action.title)}
+        let data=try Data(contentsOf:url,options:.mappedIfSafe)
+        guard data.count >= bones.count*80, data.count % (bones.count*40) == 0 else {throw PetError("动作文件损坏")}
+        let values=data.withUnsafeBytes { Array($0.bindMemory(to:Float.self)) }
+        loadedFrames=stride(from:0,to:values.count,by:10).map {Transform(values,$0)}
+        loadedAction=action
+    }
+    func duration(_ a: PetAction) -> Double { Double((clips[a]?.frames ?? (loadedFrames.count/bones.count))-1)/30 }
+    func sample(_ a:PetAction,_ time:Double)->[Transform] {
+        var result=rest
+        sample(a,time,into:&result)
+        return result
+    }
+    func sample(_ a:PetAction,_ time:Double,into out:inout [Transform]) {
+        defer {actionGaze.fit(a,pose:&out)}
+        guard let clip=clips[a] else {
+            guard loadedAction == a else {out=rest;return}
+            let count=bones.count, frame=min(Double(loadedFrames.count/count-1),max(0,time*30))
+            let i=Int(frame), j=min(i+1,loadedFrames.count/count-1)
+            for b in out.indices {out[b]=loadedFrames[i*count+b].blended(loadedFrames[j*count+b],Float(frame-Double(i)))}
+            return
+        }
+        let f=min(Double(clip.frames-1),max(0,time*30))
+        let k=Int(f), t=Float(f-Double(k)), count=bones.count
+        let i=clip.offset/10+k*count, j=clip.offset/10+min(k+1,clip.frames-1)*count
+        let t2=t*t, h=t2*(3-2*t), left=t*(1-t)*(1-t), right=t2*(t-1)
+        for b in 0..<count {
+            let a=frames[i+b], end=frames[j+b], u=tangents[i+b], v=tangents[j+b]
+            let q=a.rotation.vector, r=end.rotation.vector
+            let sign:Float=simd_dot(q,r)<0 ? -1:1
+            out[b].position=a.position+(end.position-a.position)*h+u.translation*left+v.translation*right
+            out[b].scale=a.scale+(end.scale-a.scale)*h+u.scale*left+v.scale*right
+            let v0=q*(1-h)+u.rotation*left, v1=r*h+v.rotation*right
+            out[b].rotation=simd_quatf(vector:simd_normalize(v0+v1*sign))
+        }
+    }
+    func apply(_ pose:[Transform]) {
+        if lastPose.isEmpty {
+            for (i,n) in bones.enumerated() {
+                n.simdPosition=pose[i].position; n.simdOrientation=pose[i].rotation; n.simdScale=pose[i].scale
+            }
+            lastPose=pose
+            return
+        }
+        for (i,n) in bones.enumerated() {
+            let t=pose[i], old=lastPose[i]
+            if old.position != t.position { n.simdPosition=t.position }
+            if n === head || old.rotation.vector != t.rotation.vector { n.simdOrientation=t.rotation }
+            if old.scale != t.scale { n.simdScale=t.scale }
+            lastPose[i]=t
+        }
+    }
+
+    var gazeOrigin: SIMD3<Float> {
+        let point = eyeBindInverse * SIMD4<Float>(0.001, 1.052, 0.0495, 1)
+        return SIMD3(point.x, point.y, point.z)
+    }
+
+    func look(_ direction: SIMD2<Float>) {
+        let turn = simd_quatf(angle: direction.x * 0.55, axis: SIMD3(0,1,0))
+        let tilt = simd_quatf(angle: -direction.y * 0.28, axis: SIMD3(1,0,0))
+        head.simdWorldOrientation = turn * tilt * head.simdWorldOrientation
+        let local = eyeBindInverse * SIMD4(direction.x * 0.0043, direction.y * 0.0028, 0, 0)
+        eyes.simdPosition = SIMD3(local.x, local.y, local.z)
+    }
+
+    func standingPose() -> [Transform] {
+        var pose = sample(.hair, 0)
+        let indices = Dictionary(uniqueKeysWithValues: bones.indices.map { (info.bones[$0].name, $0) })
+        if let coin = indices["Coin_Prop"] { pose[coin] = sample(.clap, 0)[coin] }
+        for (i, bone) in info.bones.enumerated() {
+            if bone.name.hasPrefix("mixamorig:LeftHand") || bone.name.hasPrefix("mixamorig:RightHand") {
+                pose[i] = rest[i]
+            }
+        }
+        apply(pose)
+
+        func align(_ joint: Int, toward child: Int, direction: SIMD3<Float>) {
+            let axis = simd_normalize(bones[child].simdWorldPosition - bones[joint].simdWorldPosition)
+            let turn = simd_quatf(from: axis, to: simd_normalize(direction))
+            bones[joint].simdWorldOrientation = turn * bones[joint].simdWorldOrientation
+            pose[joint].rotation = bones[joint].simdOrientation
+        }
+        for (side, sign) in [("Left", Float(1)), ("Right", Float(-1))] {
+            let prefix = "mixamorig:" + side
+            guard let arm = indices[prefix + "Arm"], let elbow = indices[prefix + "ForeArm"],
+                  let wrist = indices[prefix + "Hand"], let knuckle = indices[prefix + "HandMiddle1"] else { continue }
+            // A little space at the elbow keeps the open hand beside the skirt.
+            for joint in [arm, elbow] {
+                bones[joint].simdOrientation = rest[joint].rotation
+                pose[joint].rotation = rest[joint].rotation
+            }
+            let forearm = SIMD3<Float>(sign * 0.055, -1, 0.13)
+            align(arm, toward: elbow, direction: SIMD3(sign * 0.20, -1, -0.035))
+            align(elbow, toward: wrist, direction: forearm)
+            align(wrist, toward: knuckle, direction: forearm)
+        }
+        return pose
+    }
+}
+
+final class Player {
+    let character: Character
+    private(set) var action: PetAction?
+    private(set) var repeating=false
+    private var from: [Transform]
+    private var first: [Transform], last: [Transform], breathPose: [Transform]
+    private let standing: [Transform]
+    private var start = 0.0, enter = 0.0, length = 0.0, leave = 0.0
+    private(set) var pose: [Transform]
+    init(_ character: Character) {
+        self.character = character
+        let neutral=character.standingPose()
+        standing=neutral; from=neutral; pose=neutral
+        first=neutral; last=neutral; breathPose=neutral
+        character.apply(neutral)
+    }
+    func idle(_ time:Double)->[Transform] {
+        var p=standing
+        breathe(time,into:&p)
+        return p
+    }
+    private func breathe(_ time:Double,into p:inout [Transform]) {
+        let breath=Float(0.5-0.5*cos(time*2*Double.pi/3.8))
+        let i=character.spineIndex
+        p[i]=standing[i]
+        p[i].position += simd_normalize(standing[i].position)*(0.58*breath)
+        p[i].scale *= SIMD3(1+0.018*breath,1+0.011*breath,1+0.032*breath)
+        p[i].rotation=p[i].rotation*simd_quatf(angle:breath*0.014,axis:SIMD3(1,0,0))
+    }
+    private func blend(_ a:[Transform],_ b:[Transform],_ amount:Double) {
+        let t=Float(min(1,max(0,amount)))
+        let v=t*t*(3-2*t)
+        for i in pose.indices { pose[i]=a[i].blended(b[i],v) }
+    }
+    func returnToIdle(at time:Double) {
+        tick(time)
+        repeating=false
+        guard action != nil else{return}
+        // Blend directly from the visible pose, even in the middle of a loop.
+        last=pose;start=time;enter=0;length=0;leave=0.32
+    }
+    func play(_ next: PetAction, at time:Double, repeating:Bool=false) {
+        tick(time)
+        do {try character.prepare(next)} catch {NSLog("%@",error.localizedDescription);return}
+        self.repeating=repeating
+        from=pose
+        character.sample(next,0,into:&first)
+        character.sample(next,character.duration(next),into:&last)
+        let riseFirst = action == .sit && next != .sit && time-start < enter+length+leave*0.6
+        let reseat=action == .sit && next == .sit
+        action=next; start=time
+        enter = next == .sit && !reseat ? 1.12 : (riseFirst ? 1.08 : 0.34)
+        length=character.duration(next)
+        if next == .run { length *= 3 }
+        leave = next == .sit ? 1.08 : 0.42
+    }
+    func tick(_ time:Double) {
+        guard let a=action else { breathe(time,into:&pose); character.apply(pose); return }
+        breathe(time,into:&breathPose)
+        let t=max(0,time-start)
+        if t < enter {
+            let k=t/enter
+            blend(from,first,k)
+        } else if repeating {
+            let duration=character.duration(a)
+            // Run has matching endpoints. Crossfade other clips through the seam.
+            let seam=a == .run ? 0.0:min(0.3,duration*0.20)
+            let phase=(t-enter).truncatingRemainder(dividingBy:duration+seam)
+            if phase<duration || seam==0 {character.sample(a,phase,into:&pose)}
+            else {blend(last,first,(phase-duration)/seam)}
+        } else if t<enter+length {
+            let motion=t-enter
+            let local=a == .run ? motion.truncatingRemainder(dividingBy:character.duration(a)) : motion
+            character.sample(a,local,into:&pose)
+        } else if t<enter+length+leave {
+            let k=(t-enter-length)/leave
+            blend(last,breathPose,k)
+        } else { action=nil;pose=breathPose }
+        character.apply(pose)
+    }
+}

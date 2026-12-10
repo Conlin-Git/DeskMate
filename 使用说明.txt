@@ -1,0 +1,13 @@
+桌伴 · Conlin
+菜单栏或右键打开「角色与动作」。导入 FBX 后可拖动旋转、滚轮缩放、试听动作。为当前角色选择八个动作，点铃铛指定提醒动作，再点「放到桌面」。人形模型可在「骨骼映射」中校正关节。无骨骼模型支持静态桌面展示。
+桌面上左键拖动移动，右键拖动旋转，单击播放随机动作，右键单击打开菜单。原有 misakapet://action/HairBrush 等动作指令继续可用。
+待办和提醒保存在本机。气泡内可完成或推迟十分钟。每小时整点提醒支持自定义文案。退出时需授权 macOS 通知才能收到已登记的待办提醒。
+登录启动、检查更新可在「通用」中管理。更新清单和安装包由 Sparkle 验签。
+作者 https://github.com/Conlin-Git
+动作来源：原桌宠的十个动作，以及 22 个从 Mixamo Y-Bot 重新适配并烘焙的动作。原始 FBX 不随包分发。
+制作素材目录 https://huggingface.co/datasets/Linzhan/Mixamo-Animations-Characters/tree/main/animation_motion_ybot
+FBX 导入使用 ufbx，软件更新使用 Sparkle。许可证随包附带。
+更新项目 https://github.com/Conlin-Git/DeskMate
+手动更新清单 https://github.com/Conlin-Git/DeskMate/releases/latest/download/appcast.xml
+
+桌面播放：默认待机，每 15 秒从当前角色的八个动作中随机播放一次。右键选择具体动作会持续循环；切回「自动 · 待机与随机动作」后恢复待机。也可在「角色与动作 → 桌面播放」中设置，再点「放到桌面」。固定期间，点击宠物和提醒气泡都不会改变动作。misakapet://action/Run 固定跑步，misakapet://action/auto 恢复自动。
