@@ -5,32 +5,70 @@ import ServiceManagement
 
 final class Studio:ObservableObject {
     let library:Library
-    let preview:PetView
+    private let character:Character
+    @Published private(set) var preview:PetView?
+    @Published private(set) var loading=false
+    private var selection=UUID()
     @Published var draft:Profile
     @Published var action="Waving"
-    @Published var tab=0
-    var onApply:((Profile)throws->Void)?
-    init(library:Library,resources:URL)throws {
-        self.library=library
+    @Published var tab:Int {didSet {if tab==0 {openPreview()}}}
+    var onApply:((Profile,ImportedModel?)->Void)?
+    init(library:Library,character:Character,tab:Int) {
+        self.library=library;self.character=character;self.tab=tab
         draft=library.profile(library.active)
-        preview=PetView(character:try Character(resources:resources))
-        preview.preview=true
-        try load(draft)
-        preview.onCamera={ [weak self] yaw,zoom in self?.draft.yaw=yaw;self?.draft.zoom=zoom }
-        preview.onAction={ [weak self] a in self?.play(a.rawValue) }
+        if tab==0 {openPreview()}
     }
-    func load(_ p:Profile)throws {
-        let model=p.id=="original" ? nil:try ImportedModel(directory:library.folder(p.id))
-        preview.show(model,profile:p);draft=p
+    private func openPreview() {
+        guard preview==nil else {return}
+        let view=PetView(character:Character(sharing:character))
+        view.preview=true
+        view.onCamera={ [weak self] yaw,zoom in self?.draft.yaw=yaw;self?.draft.zoom=zoom }
+        view.onAction={ [weak self] a in self?.play(a.rawValue) }
+        preview=view
+        choose(draft)
     }
-    func choose(_ p:Profile) {do {try load(p)} catch {library.error=error.localizedDescription}}
-    func play(_ id:String) {guard preview.animated,let a=PetAction(rawValue:id) else{return};action=id;preview.play(a,at:ProcessInfo.processInfo.systemUptime)}
+    private func display(_ profile:Profile,model:ImportedModel?) {
+        preview?.show(model,profile:profile)
+        draft=profile;loading=false
+    }
+    func choose(_ profile:Profile) {
+        let request=UUID()
+        selection=request
+        guard profile.id != "original" else {display(profile,model:nil);return}
+        loading=true
+        let folder=library.folder(profile.id)
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result=Result {try ImportedModel(directory:folder)}
+            DispatchQueue.main.async { [weak self] in
+                guard let self,self.selection==request else {return}
+                switch result {
+                case .success(let model):self.display(profile,model:model)
+                case .failure(let error):
+                    self.loading=false
+                    if self.preview?.imported==nil {self.display(.original,model:nil)}
+                    self.library.error=error.localizedDescription
+                }
+            }
+        }
+    }
+    func play(_ id:String) {
+        guard !loading,let preview,preview.animated,let a=PetAction(rawValue:id) else{return}
+        action=id;preview.play(a,at:ProcessInfo.processInfo.systemUptime)
+    }
     func importModel(){
         let picker=NSOpenPanel();picker.allowedContentTypes=[UTType(filenameExtension:"fbx") ?? .data]
         picker.prompt="导入角色";picker.allowsMultipleSelection=false
-        if picker.runModal() == .OK,let url=picker.url {library.importFile(url){[weak self] p in self?.choose(p)}}
+        if picker.runModal() == .OK,let url=picker.url {
+            let request=UUID()
+            selection=request
+            loading=false
+            library.importFile(url){[weak self] p,model in
+                guard let self,self.selection==request else {return}
+                self.display(p,model:model)
+            }
+        }
     }
-    func apply(){do{try onApply?(draft)}catch{library.error=error.localizedDescription}}
+    func apply(){guard !loading,let preview else{return};onApply?(draft,preview.imported)}
 }
 private struct PreviewSurface:NSViewRepresentable {
     let surface:PetView
@@ -46,37 +84,41 @@ struct SettingsView:View {
     @State private var feed=UserDefaults.standard.string(forKey:"updateFeed") ?? (Bundle.main.object(forInfoDictionaryKey:"SUFeedURL") as? String ?? "")
     var body:some View {
         TabView(selection:$studio.tab){
-            HStack(alignment:.top,spacing:16){
-                VStack(alignment:.leading,spacing:12){
-                    HStack{Picker("角色",selection:Binding(get:{studio.draft.id},set:{studio.choose(library.profile($0))})){
-                        ForEach(library.profiles){Text($0.name).tag($0.id)}
-                    };Button(library.importing ? "导入中…" : "导入 FBX…"){studio.importModel()}.disabled(library.importing)}
-                    PreviewSurface(surface:studio.preview).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:14))
-                    HStack{Text("拖动旋转 · 滚轮缩放").font(.caption).foregroundStyle(.secondary);Spacer()
-                        if studio.preview.imported?.joints.isEmpty == false {Button("骨骼映射…"){showMap=true}}
-                    }
-                    if !studio.preview.animated {Text("当前为静态展示。播放动作需要已蒙皮的人形骨架和完整映射。").font(.callout)}
-                }.frame(minWidth:275)
-                Divider()
-                VStack(alignment:.leading,spacing:10){
-                    Text("动作预览").font(.headline)
-                    HStack {actionPicker($studio.action);Button("播放"){studio.play(studio.action)}}.disabled(!studio.preview.animated)
-                    Divider()
-                    Text("桌面动作").font(.headline)
-                    ForEach(0..<8,id:\.self){ i in
-                        HStack {Text("\(i+1)").monospacedDigit().foregroundStyle(.secondary)
-                            actionPicker($studio.draft.slots[i])
-                            Button {studio.play(studio.draft.slots[i])} label:{Image(systemName:"play.fill")}.disabled(!studio.preview.animated)
-                            Button {studio.draft.reminder=i} label:{Image(systemName:studio.draft.reminder==i ? "bell.fill":"bell")}.help("提醒时播放这个动作")
-                        }
-                    }
-                    Picker("桌面播放",selection:$studio.draft.pinnedAction){
-                        Text("自动 · 每 15 秒随机").tag(nil as String?)
-                        ForEach(PetAction.allCases,id:\.rawValue){Text("固定 · "+$0.title).tag(Optional($0.rawValue))}
-                    }.disabled(!studio.preview.animated)
-                    Spacer()
-                    Button("放到桌面"){studio.apply()}.buttonStyle(.borderedProminent)
-                }.frame(width:248)
+            Group {
+                if let preview=studio.preview {
+                    HStack(alignment:.top,spacing:16){
+                        VStack(alignment:.leading,spacing:12){
+                            HStack{Picker("角色",selection:Binding(get:{studio.draft.id},set:{studio.choose(library.profile($0))})){
+                                ForEach(library.profiles){Text($0.name).tag($0.id)}
+                            };Button(library.importing ? "导入中…" : "导入 FBX…"){studio.importModel()}.disabled(library.importing)}
+                            PreviewSurface(surface:preview).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:14))
+                            HStack{Text("拖动旋转 · 滚轮缩放").font(.caption).foregroundStyle(.secondary);Spacer()
+                                if preview.imported?.joints.isEmpty == false {Button("骨骼映射…"){showMap=true}}
+                            }
+                            if !preview.animated {Text("当前为静态展示。播放动作需要已蒙皮的人形骨架和完整映射。").font(.callout)}
+                        }.frame(minWidth:275)
+                        Divider()
+                        VStack(alignment:.leading,spacing:10){
+                            Text("动作预览").font(.headline)
+                            HStack {actionPicker($studio.action);Button("播放"){studio.play(studio.action)}}.disabled(!preview.animated)
+                            Divider()
+                            Text("桌面动作").font(.headline)
+                            ForEach(0..<8,id:\.self){ i in
+                                HStack {Text("\(i+1)").monospacedDigit().foregroundStyle(.secondary)
+                                    actionPicker($studio.draft.slots[i])
+                                    Button {studio.play(studio.draft.slots[i])} label:{Image(systemName:"play.fill")}.disabled(!preview.animated)
+                                    Button {studio.draft.reminder=i} label:{Image(systemName:studio.draft.reminder==i ? "bell.fill":"bell")}.help("提醒时播放这个动作")
+                                }
+                            }
+                            Picker("桌面播放",selection:$studio.draft.pinnedAction){
+                                Text("自动 · 每 15 秒随机").tag(nil as String?)
+                                ForEach(PetAction.allCases,id:\.rawValue){Text("固定 · "+$0.title).tag(Optional($0.rawValue))}
+                            }.disabled(!preview.animated)
+                            Spacer()
+                            Button("放到桌面"){studio.apply()}.buttonStyle(.borderedProminent)
+                        }.frame(width:248)
+                    }.disabled(studio.loading).overlay {if studio.loading {ProgressView("正在载入角色…")}}
+                } else {Color.clear}
             }.padding(18).tabItem{Label("角色与动作",systemImage:"figure.stand")}.tag(0)
             TasksView(library:library,notify:notify).tabItem{Label("待办提醒",systemImage:"checklist")}.tag(1)
             Form {
@@ -110,7 +152,7 @@ private struct MappingView:View {
     @State private var choices:[String:Int]=[:]
     var body:some View {
         VStack {Text("人形骨骼映射").font(.headline)
-            if let model=studio.preview.imported {
+            if let preview=studio.preview,let model=preview.imported {
                 ScrollView {Grid(alignment:.leading) {ForEach(ImportedModel.roles,id:\.self){role in GridRow{
                     Text(role+(ImportedModel.required.contains(role) ? " *":""))
                     Picker("",selection:Binding(get:{choices[role] ?? -1},set:{choices[role]=$0})){
@@ -120,12 +162,12 @@ private struct MappingView:View {
                 HStack{Button("取消"){dismiss()};Spacer();Button("应用映射"){
                     let used=choices.values.filter{$0>=0}
                     guard Set(used).count==used.count else {studio.library.error="同一个骨骼不能绑定多个角色部位";return}
-                    studio.draft.mapping=choices;model.bind(to:studio.preview.player.character,overrides:choices)
+                    studio.draft.mapping=choices;model.bind(to:preview.player.character,overrides:choices)
                     studio.library.save(studio.draft);studio.objectWillChange.send();dismiss()
                 }}
             }
         }.padding(18).frame(width:450,height:490).onAppear{
-            if let m=studio.preview.imported {for role in ImportedModel.roles {choices[role]=m.mapping[role] ?? -1}}
+            if let m=studio.preview?.imported {for role in ImportedModel.roles {choices[role]=m.mapping[role] ?? -1}}
         }
     }
 }

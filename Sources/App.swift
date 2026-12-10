@@ -10,7 +10,7 @@ final class PetPanel:NSPanel {
     override var canBecomeMain:Bool { false }
 }
 
-final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDelegate, NSMenuItemValidation {
+final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDelegate, NSMenuItemValidation {
     private var panel:PetPanel!, view:PetView!, item:NSStatusItem!, timer:Timer?
     private var queuedURL:URL?
     private var stopClock: (() -> Void)?
@@ -104,7 +104,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
         let now=ProcessInfo.processInfo.systemUptime
         let previous=view.player.action
         view.tick(now)
-        if settings?.isVisible == true,studio?.tab == 0 {studio?.preview.tick(now)}
+        if settings?.isVisible == true,studio?.tab == 0 {studio?.preview?.tick(now)}
         if bubble?.isVisible == true {placeBubble()}
         if previous != nil && view.player.action == nil { item.button?.toolTip="Misaka" }
         if now >= nextAutoAction, view.player.action == nil, view.animated {
@@ -179,6 +179,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
     }
     private func apply(_ p:Profile)throws {
         let model=p.id=="original" ? nil:try ImportedModel(directory:library.folder(p.id))
+        apply(p,model:model)
+    }
+    private func apply(_ p:Profile,model:ImportedModel?) {
         view.show(model,profile:p);library.save(p);library.select(p.id)
         if let key=p.pinnedAction,let action=PetAction(rawValue:key),view.animated {
             play(action,repeating:true)
@@ -189,20 +192,22 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDele
         item?.menu=makeMenu()
     }
     private func openSettings(_ tab:Int) {
-        do {
-            if studio==nil || settings==nil {
-                let editor=try Studio(library:library,resources:resources)
-                editor.onApply={ [weak self] p in try self?.apply(p);self?.settings?.close() }
-                let content=SettingsView(studio:editor,library:library,notify:{[weak self] in
-                    self?.reminders.requestNotifications{[weak self] message in self?.library.error=message}
-                },update:{[weak self] in self?.checkUpdates()},about:{[weak self] in self?.showAbout()})
-                let w=NSWindow(contentRect:NSRect(x:0,y:0,width:700,height:540),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
-                w.title="Misaka";w.isReleasedWhenClosed=false;w.contentView=NSHostingView(rootView:content);w.center()
-                studio=editor;settings=w
-            } else if settings?.isVisible == false {try studio?.load(activeProfile)}
-            studio?.tab=tab
-            NSApp.activate(ignoringOtherApps:true);settings?.makeKeyAndOrderFront(nil)
-        } catch {let alert=NSAlert(error:error);alert.runModal()}
+        if studio==nil || settings==nil {
+            let editor=Studio(library:library,character:view.player.character,tab:tab)
+            editor.onApply={ [weak self] p,model in self?.apply(p,model:model);self?.settings?.close() }
+            let content=SettingsView(studio:editor,library:library,notify:{[weak self] in
+                self?.reminders.requestNotifications{[weak self] message in self?.library.error=message}
+            },update:{[weak self] in self?.checkUpdates()},about:{[weak self] in self?.showAbout()})
+            let w=NSWindow(contentRect:NSRect(x:0,y:0,width:700,height:540),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+            w.title="Misaka";w.isReleasedWhenClosed=false;w.contentView=NSHostingView(rootView:content);w.center()
+            studio=editor;settings=w;w.delegate=self
+        }
+        studio?.tab=tab
+        NSApp.activate(ignoringOtherApps:true);settings?.makeKeyAndOrderFront(nil)
+    }
+    func windowWillClose(_ notification:Notification) {
+        guard let window=notification.object as? NSWindow,window===settings else {return}
+        settings=nil;studio=nil;window.contentView=nil
     }
     @objc private func openStudio(){openSettings(0)}
     @objc private func openTasks(){openSettings(1)}

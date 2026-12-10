@@ -242,6 +242,28 @@ final class Character {
             root.addChildNode(node)
         }
     }
+    // Geometry and motion arrays are immutable. Each view owns its pose and skin bindings.
+    init(sharing source:Character) {
+        info=source.info; clips=source.clips; frames=source.frames; tangents=source.tangents
+        rest=source.rest; spineIndex=source.spineIndex; actionGaze=source.actionGaze
+        bones=info.bones.map { joint in let node=SCNNode();node.name=joint.name;return node }
+        head=bones[actionGaze.chain.last!]
+        for (index,joint) in info.bones.enumerated() {
+            (joint.parent < 0 ? root : bones[joint.parent]).addChildNode(bones[index])
+        }
+        head.addChildNode(eyes)
+        eyeBindInverse=source.eyeBindInverse
+        apply(rest)
+        for mesh in source.root.childNodes {
+            guard let skin=mesh.skinner, let geometry=skin.baseGeometry else {continue}
+            let node=SCNNode(geometry:geometry)
+            node.name=mesh.name
+            node.skinner=SCNSkinner(baseGeometry:geometry,bones:bones+[eyes],
+                boneInverseBindTransforms:skin.boneInverseBindTransforms,
+                boneWeights:skin.boneWeights,boneIndices:skin.boneIndices)
+            root.addChildNode(node)
+        }
+    }
     private var loadedAction: PetAction?
     private var loadedFrames: [Transform] = []
     func prepare(_ action:PetAction) throws {

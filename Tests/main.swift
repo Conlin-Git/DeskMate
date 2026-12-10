@@ -87,7 +87,14 @@ do {
     try check(again.profile(again.active).slots.count==8 && again.profile(again.active).yaw==p.yaw && again.profile(again.active).reminder==4 && again.profile(again.active).pinnedAction=="Run","角色设置持久化")
     try check(PetAction.command(URL(string:"misakapet://action/HairBrush")!) == .hair,"旧版指令")
     lib.select("original")
-    let native=try Studio(library:lib,resources:Bundle.main.resourceURL!)
+    let native=Studio(library:lib,character:c,tab:1)
+    try check(native.preview==nil,"待办不创建预览")
+    native.tab=2
+    try check(native.preview==nil,"通用不创建预览")
+    native.tab=0
+    let previewCharacter=native.preview!.player.character
+    try check(previewCharacter.head !== c.head,"桌面与预览的骨骼独立")
+    try check(previewCharacter.root.childNode(withName:"character",recursively:false)?.skinner?.baseGeometry === c.root.childNode(withName:"character",recursively:false)?.skinner?.baseGeometry,"桌面与预览共享网格")
     let settings=SettingsView(studio:native,library:lib,notify:{},update:{},about:{})
     let w=NSWindow(contentRect:NSRect(x:0,y:0,width:700,height:540),styleMask:[.titled],backing:.buffered,defer:false)
     w.contentView=NSHostingView(rootView:settings)

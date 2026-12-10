@@ -81,7 +81,7 @@ final class Library:ObservableObject {
     }
     func select(_ id:String){active=id;defaults.set(id,forKey:"activeProfile")}
     func folder(_ id:String)->URL {directory.appendingPathComponent("Models").appendingPathComponent(id)}
-    func importFile(_ url:URL,completion:@escaping (Profile)->Void) {
+    func importFile(_ url:URL,completion:@escaping (Profile,ImportedModel)->Void) {
         guard !importing else{return}
         importing=true
         let profile=Profile(id:UUID().uuidString,name:url.deletingPathExtension().lastPathComponent)
@@ -97,9 +97,11 @@ final class Library:ObservableObject {
                 let diagnostic=pipe.fileHandleForReading.readDataToEndOfFile()
                 p.waitUntilExit()
                 guard p.terminationStatus==0 else {throw PetError(String(data:diagnostic,encoding:.utf8) ?? "导入失败")}
-                _ = try ImportedModel(directory:staging)
                 try fm.moveItem(at:staging,to:destination)
-                DispatchQueue.main.async{self.save(profile);self.importing=false;completion(profile)}
+                let model:ImportedModel
+                do {model=try ImportedModel(directory:destination)}
+                catch {try? fm.removeItem(at:destination);throw error}
+                DispatchQueue.main.async{self.save(profile);self.importing=false;completion(profile,model)}
             } catch {
                 try? FileManager.default.removeItem(at:staging)
                 DispatchQueue.main.async{self.error=error.localizedDescription;self.importing=false}
