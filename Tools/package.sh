@@ -21,7 +21,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='人物右键补上自动播放、开始或停止跳舞和已配置的固定动作。角色与动作界面按需加载动作列表，预览旋转只更新视角。动作选择器采用固定高度，支持搜索、回车选中和列表内滚动。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='新增定时提醒编辑器，独立提醒和待办都可设置时分、按星期重复、显示时长和提示动作。Misaka 到点以气泡提醒，轻点人物可收起提醒并切换到互动台词。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})

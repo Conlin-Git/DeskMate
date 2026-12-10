@@ -36,7 +36,39 @@ struct PetTask:Identifiable,Codable,Equatable {
     var due:Date?
     var done=false
     var delivered=false
+    var alarm:Bool?
+    var reminder:ReminderPlan?
+    var isAlarm:Bool {alarm == true}
+    var reminderDuration:Int {
+        let seconds=reminder?.duration ?? ReminderPlan.defaultDuration
+        return ReminderPlan.durations.contains(seconds) ? seconds:ReminderPlan.defaultDuration
+    }
+    var reminderPending:Bool {!done && (!delivered || reminder?.repeats == true)}
     init(title:String,due:Date?) {self.title=title;self.due=due}
+}
+
+struct ReminderPlan:Codable,Equatable {
+    static let durations=[5,15,25,35,45,55,60]
+    static let defaultDuration=15
+    var hour:Int
+    var minute:Int
+    var weekdays:Set<Int> = []
+    var duration=Self.defaultDuration
+    var action:String?
+    var repeats:Bool {!weekdays.isEmpty}
+    var timeLabel:String {String(format:"%02d:%02d",hour,minute)}
+
+    func nextDate(after date:Date, calendar:Calendar = .current)->Date? {
+        let days:[Int?] = weekdays.isEmpty ? [nil] : weekdays.map(Optional.some)
+        return days.compactMap { day in
+            calendar.nextDate(after:date,matching:DateComponents(hour:hour,minute:minute,second:0,weekday:day),
+                              matchingPolicy:.nextTimePreservingSmallerComponents,repeatedTimePolicy:.first)
+        }.min()
+    }
+
+    func usesSameTime(as other:Self)->Bool {
+        hour==other.hour && minute==other.minute && weekdays==other.weekdays
+    }
 }
 final class TaskDatabase {
     private var db:OpaquePointer?
@@ -176,12 +208,42 @@ final class Library:ObservableObject {
         }
         return set(current)
     }
-    func respond(to reminder:PetTask, complete:Bool) {
-        guard var current=tasks.first(where:{$0.id==reminder.id}),
+    func saveReminder(_ plan:ReminderPlan?, for target:PetTask, now:Date=Date())->Bool {
+        guard var current=tasks.first(where:{$0.id==target.id}), !current.done else {
+            error="这条待办或提醒已不可编辑"
+            return false
+        }
+        if let plan {
+            let sameTime=current.reminder.map { $0.usesSameTime(as:plan) } ?? (
+                !plan.repeats && current.due.map { due in
+                    let time=Calendar.current.dateComponents([.hour,.minute],from:due)
+                    return time.hour==plan.hour && time.minute==plan.minute
+                } == true
+            )
+            if !sameTime || !current.reminderPending || current.due==nil {
+                guard let due=plan.nextDate(after:now) else {return false}
+                current.due=due
+                current.delivered=false
+            }
+        } else {
+            current.due=nil
+            current.delivered=false
+        }
+        current.reminder=plan
+        return set(current)
+    }
+    func addAlarm(_ plan:ReminderPlan, now:Date=Date())->Bool {
+        guard let due=plan.nextDate(after:now) else {return false}
+        var alarm=PetTask(title:"到时间啦！",due:due)
+        alarm.alarm=true
+        alarm.reminder=plan
+        return set(alarm)
+    }
+    func completeReminder(_ reminder:PetTask) {
+        guard var current=tasks.first(where:{$0.id==reminder.id}), !current.isAlarm,
               current.delivered, !current.done, current.due==reminder.due else {return}
-        current.done=complete
+        current.done=true
         current.delivered=false
-        if !complete {current.due=Date().addingTimeInterval(600)}
         set(current)
     }
     @discardableResult func set(_ task:PetTask,delete:Bool=false)->Bool {

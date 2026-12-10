@@ -347,12 +347,14 @@ private struct TasksView:View {
     let notify:()->Void
     @State private var title=""
     @State private var edit:PetTask?
+    @State private var reminderEdit:ReminderRequest?
     @State private var completedExpanded=false
     @State private var showReminderSettings=false
 
     var body:some View {
-        let pending=library.tasks.filter{!$0.done}
-        let completed=library.tasks.filter(\.done)
+        let alarms=library.tasks.filter(\.isAlarm)
+        let pending=library.tasks.filter{!$0.isAlarm && !$0.done}
+        let completed=library.tasks.filter{!$0.isAlarm && $0.done}
         VStack(alignment:.leading,spacing:14) {
             HStack(spacing:10) {
                 TextField("添加待办…",text:$title).textFieldStyle(.roundedBorder).onSubmit(addTask)
@@ -363,8 +365,12 @@ private struct TasksView:View {
             Divider()
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
-                    if pending.isEmpty {
-                        Text(library.tasks.isEmpty ? "暂无待办" : "没有未完成的待办")
+                    if !alarms.isEmpty {
+                        Text("定时提醒").font(.headline).frame(maxWidth:.infinity,alignment:.leading)
+                        ForEach(alarms) {alarm in alarmRow(alarm); Divider()}
+                    }
+                    if pending.isEmpty && alarms.isEmpty {
+                        Text(completed.isEmpty ? "暂无待办" : "没有未完成的待办")
                             .foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,26)
                     }
                     ForEach(pending) {task in
@@ -379,24 +385,27 @@ private struct TasksView:View {
                 }
             }.frame(maxHeight:.infinity)
             Divider()
-            Button {
-                showReminderSettings.toggle()
-            } label: {
-                Label("提醒设置…",systemImage:"bell")
-            }.popover(isPresented:$showReminderSettings,arrowEdge:.bottom) {
-                VStack(alignment:.leading,spacing:12) {
-                    Toggle("每小时整点提醒",isOn:$library.hourly)
-                    if library.hourly {
-                        TextField("整点提醒文案",text:$library.hourlyText).textFieldStyle(.roundedBorder)
+            HStack {
+                Button {showReminderSettings.toggle()} label: {Label("提醒设置…",systemImage:"bell")}
+                    .popover(isPresented:$showReminderSettings,arrowEdge:.bottom) {
+                        VStack(alignment:.leading,spacing:12) {
+                            Toggle("每小时整点提醒",isOn:$library.hourly)
+                            if library.hourly {
+                                TextField("整点提醒文案",text:$library.hourlyText).textFieldStyle(.roundedBorder)
+                            }
+                            Divider()
+                            Button("允许退出后使用系统通知…") {
+                                showReminderSettings=false
+                                notify()
+                            }
+                        }.padding(16).frame(width:280)
                     }
-                    Divider()
-                    Button("允许退出后使用系统通知…") {
-                        showReminderSettings=false
-                        notify()
-                    }
-                }.padding(16).frame(width:280)
+                Spacer()
+                Button {reminderEdit=ReminderRequest(task:nil)} label: {Label("添加提醒…",systemImage:"plus")}
+                    .buttonStyle(.borderedProminent)
             }
         }.padding(20).sheet(item:$edit){task in TaskEditor(library:library,original:task,task:task)}
+            .sheet(item:$reminderEdit){request in ReminderEditor(library:library,target:request.task)}
     }
 
     private func addTask() {
@@ -430,6 +439,9 @@ private struct TasksView:View {
             }.frame(maxWidth:.infinity,alignment:.leading)
             Menu {
                 Button("编辑待办…"){edit=task}
+                if !task.done {
+                    Button("设置提醒…"){reminderEdit=ReminderRequest(task:task)}
+                }
                 Button("删除待办",role:.destructive){library.set(task,delete:true)}
             } label: {
                 Image(systemName:"ellipsis.circle").font(.system(size:16))
@@ -437,7 +449,128 @@ private struct TasksView:View {
                 .accessibilityLabel("\(task.title)的更多操作").help("编辑待办与提醒，或删除待办")
         }.padding(.vertical,10).padding(.horizontal,4)
     }
+
+    private func alarmRow(_ alarm:PetTask)->some View {
+        HStack(spacing:12) {
+            Image(systemName:"clock").foregroundStyle(.secondary)
+            VStack(alignment:.leading,spacing:3) {
+                Text(alarm.reminder?.timeLabel ?? "定时提醒").font(.title3.monospacedDigit())
+                if let plan=alarm.reminder {
+                    let days=ReminderEditor.weekdays.enumerated().compactMap {plan.weekdays.contains($0.offset+1) ? $0.element:nil}.joined(separator:"、")
+                    let cadence=plan.repeats ? "每周\(days)" : (alarm.delivered ? "已提醒" : "单次提醒")
+                    Text(cadence+" · \(plan.duration) 秒").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Button("编辑…"){reminderEdit=ReminderRequest(task:alarm)}
+            Menu {
+                Button("删除提醒",role:.destructive){library.set(alarm,delete:true)}
+            } label: {Image(systemName:"ellipsis.circle")}
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("提醒的更多操作")
+        }.padding(.vertical,9).padding(.horizontal,4)
+    }
 }
+
+private struct ReminderRequest:Identifiable {
+    let task:PetTask?
+    var id:String {task?.id ?? "new-alarm"}
+}
+
+struct ReminderEditor:View {
+    static let weekdays=["日","一","二","三","四","五","六"]
+    let library:Library
+    let target:PetTask?
+    @State private var hour:String
+    @State private var minute:String
+    @State private var repeatDays:Set<Int>
+    @State private var duration:Int
+    @State private var action:String
+    @Environment(\.dismiss) private var dismiss
+
+    init(library:Library,target:PetTask?) {
+        self.library=library
+        self.target=target
+        let components=Calendar.current.dateComponents([.hour,.minute],from:target?.due ?? Date().addingTimeInterval(3600))
+        let plan=target?.reminder ?? ReminderPlan(hour:components.hour ?? 0,minute:components.minute ?? 0)
+        _hour=State(initialValue:String(format:"%02d",plan.hour))
+        _minute=State(initialValue:String(format:"%02d",plan.minute))
+        _repeatDays=State(initialValue:plan.weekdays)
+        _duration=State(initialValue:plan.duration)
+        _action=State(initialValue:plan.action ?? "")
+    }
+
+    private var plan:ReminderPlan? {
+        guard let h=Int(hour),(0...23).contains(h),let m=Int(minute),(0...59).contains(m) else {return nil}
+        return ReminderPlan(hour:h,minute:m,weekdays:repeatDays,duration:duration,action:action.isEmpty ? nil:action)
+    }
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:20) {
+            Text(target==nil ? "添加定时提醒" : "设置提醒").font(.title3.weight(.semibold))
+            VStack(spacing:8) {
+                HStack(spacing:8) {
+                    timeField("小时",value:$hour)
+                    Text(":").foregroundStyle(.secondary)
+                    timeField("分钟",value:$minute)
+                }.font(.system(size:44,weight:.medium,design:.monospaced))
+                Text(repeatDays.isEmpty ? "单次提醒" : "每周重复").font(.caption).foregroundStyle(.secondary)
+            }.frame(maxWidth:.infinity).padding(.vertical,14)
+                .background(.quaternary,in:RoundedRectangle(cornerRadius:14))
+            HStack(spacing:10) {
+                Text("重复")
+                Spacer()
+                ForEach(1...7,id:\.self) {day in
+                    let selected=repeatDays.contains(day)
+                    Button {
+                        if selected {repeatDays.remove(day)} else {repeatDays.insert(day)}
+                    } label: {
+                        Text(Self.weekdays[day-1]).font(.callout.weight(.medium)).frame(width:34,height:34)
+                            .foregroundStyle(selected ? Color.white:Color.primary)
+                            .background(selected ? Color.accentColor:Color.secondary.opacity(0.12),in:Circle())
+                            .contentShape(Circle())
+                    }.buttonStyle(.plain).accessibilityLabel("星期"+Self.weekdays[day-1])
+                        .accessibilityAddTraits(selected ? .isSelected:[])
+                }
+            }
+            Divider()
+            Grid(alignment:.leading,horizontalSpacing:16,verticalSpacing:12) {
+                GridRow {
+                    Text("提醒持续时间")
+                    Picker("提醒持续时间",selection:$duration) {
+                        ForEach(ReminderPlan.durations,id:\.self) {seconds in
+                            Text(seconds==60 ? "1 分钟" : "\(seconds) 秒").tag(seconds)
+                        }
+                    }.labelsHidden()
+                }
+                GridRow {
+                    Text("提示动作")
+                    ActionPicker(selection:$action,label:"提示动作",emptyTitle:"跟随角色设置")
+                }
+            }
+            HStack {
+                if let target,!target.isAlarm,target.due != nil {
+                    Button("移除提醒",role:.destructive){if library.saveReminder(nil,for:target){dismiss()}}
+                }
+                Spacer()
+                Button("取消"){dismiss()}.keyboardShortcut(.cancelAction)
+                Button("保存",action:save).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(plan==nil)
+            }
+        }.padding(24).frame(width:430)
+    }
+
+    private func timeField(_ label:String,value:Binding<String>)->some View {
+        TextField(label,text:value).textFieldStyle(.plain).multilineTextAlignment(.center)
+            .frame(width:76,height:53).background(.background,in:RoundedRectangle(cornerRadius:8))
+            .accessibilityLabel(label)
+    }
+
+    private func save() {
+        guard let plan else {return}
+        let saved=target.map {library.saveReminder(plan,for:$0)} ?? library.addAlarm(plan)
+        if saved {dismiss()}
+    }
+}
+
 private struct TaskEditor:View {
     let library:Library
     let original:PetTask
@@ -447,8 +580,6 @@ private struct TaskEditor:View {
         VStack(alignment:.leading,spacing:14){
             Text("编辑待办").font(.headline)
             TextField("待办内容",text:$task.title).textFieldStyle(.roundedBorder)
-            Toggle("到时提醒",isOn:Binding(get:{task.due != nil},set:{task.due=$0 ? (original.due ?? Date().addingTimeInterval(3600)):nil}))
-            if task.due != nil {DatePicker("提醒时间",selection:Binding(get:{task.due ?? Date()},set:{task.due=$0}))}
             HStack{Spacer();Button("取消"){dismiss()};Button("保存"){task.title=task.title.trimmingCharacters(in:.whitespacesAndNewlines);if library.saveEdit(task,original:original){dismiss()}}.disabled(task.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty).keyboardShortcut(.defaultAction)}
         }.padding(20).frame(width:390)
     }

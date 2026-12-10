@@ -37,8 +37,8 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private var speakingMood: FaceMood?
     private var leftDesktop: Date?, awayDuration: Double?
     private var lastChatSetting = true
-    private var deferredSpeech = [PetTask]()
     private var shownTasks:[PetTask]=[]
+    private var reminderEnds:[String:Double]=[:]
     private var updater:SPUStandardUpdaterController?
     private var activeProfile:Profile {library.profile(library.active)}
     func applicationDidFinishLaunching(_ notification:Notification) {
@@ -107,17 +107,9 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             }
             taskSubscription=library.$tasks.sink { [weak self] tasks in
                 guard let self, !self.shownTasks.isEmpty else {return}
-                let live=self.shownTasks.compactMap { shown in
-                    tasks.first { $0.id==shown.id && !$0.done && $0.delivered }
-                }
-                if live != self.shownTasks {
-                    let ids = Set(live.map(\.id))
-                    self.speech.cancel { if case .task(let id) = $0 { return !ids.contains(id) }; return false }
-                    self.words.tasks = self.words.tasks.filter { ids.contains($0.key) }
-                    self.deferredSpeech.removeAll { !ids.contains($0.id) }
-                    self.shownTasks=live
-                    self.renderBubble()
-                }
+                self.updateReminders(self.shownTasks.compactMap { shown in
+                    tasks.first { $0.id==shown.id && !$0.done && $0.delivered && $0.due==shown.due }
+                })
             }
             let boot = DesktopSession.bootID
             companion = CompanionSchedule(now:ProcessInfo.processInfo.systemUptime, available:session.available,
@@ -127,8 +119,11 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             speech.progressed = { [weak self] source,text in self?.words.update(source,text:text) }
             speech.completed = { [weak self] source in
                 guard let self else { return }
-                if case .task(let id) = source { self.words.tasks.removeValue(forKey:id) }
-                else { self.armBubbleTimer(seconds:2) }
+                switch source {
+                case .task(let id): self.words.tasks.removeValue(forKey:id)
+                case .hourly: break
+                default: self.armBubbleTimer(seconds:2)
+                }
             }
             session.changed = { [weak self] available,greet in self?.sessionChanged(available,greetOnReturn:greet) }
             reminders.wake()
@@ -154,6 +149,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         let now=ProcessInfo.processInfo.systemUptime
         let previous=view.player.action
         let wasDancing=view.player.isDancing
+        expireReminders(at:now)
         if companion != nil {
             checkCompanion(at:now)
             speech.tick(at:now)
@@ -336,15 +332,17 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         companion.session(available,now:ProcessInfo.processInfo.systemUptime,greetOnReturn:greetOnReturn)
         if available {
             awayDuration = leftDesktop.map { max(0,Date().timeIntervalSince($0)) }; leftDesktop = nil
-            let waiting = deferredSpeech
-            deferredSpeech.removeAll()
-            speakTasks(waiting)
-            if !shownTasks.isEmpty { renderBubble() }
+            if !shownTasks.isEmpty {
+                presentReminders(shownTasks)
+                renderBubble()
+            }
         } else {
             leftDesktop = Date()
+            reminderEnds.removeAll()
             words.tasks.removeAll()
             speech.cancel { _ in true }
             if !hourlyMessage.isEmpty { clearTransient() }
+            bubble?.orderOut(nil)
         }
     }
     private func companionSettingsChanged() {
@@ -375,18 +373,30 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         book.pick(kind,action:action,pinned:pinned,rapid:rapid,hour:Calendar.current.component(.hour,from:Date()),away:awayDuration)
     }
     private func desktopTap() {
-        guard library.clickReplies else { view.randomAction(); return }
-        guard session.available, shownTasks.isEmpty, hourlyMessage.isEmpty || occasion != nil else { return }
+        guard session.available else {return}
+        let acknowledging = !shownTasks.isEmpty || (occasion == nil && !hourlyMessage.isEmpty)
+        if acknowledging {
+            closeBubble()
+            clickRhythm=ClickRhythm()
+        } else if !library.clickReplies {
+            view.randomAction()
+            return
+        }
         let response = clickRhythm.tap(at:ProcessInfo.processInfo.systemUptime)
         guard response != .quiet else { return }
         let rapid = response == .rapid, pinned = view.player.repeating, dancing = view.player.isDancing
         if occasion != nil { clearTransient() }
         let hasSlot = view.animated && !view.slots.isEmpty
-        if !rapid && !pinned && !dancing && hasSlot { view.randomAction() }
-        let action = (pinned || dancing || hasSlot) ? view.player.action : nil
+        if !rapid && !pinned && !dancing {
+            if acknowledging {
+                let choices=view.slots.filter {$0 != view.player.action && $0.rawValue != "Breathing_Idle"}
+                play(choices.randomElement() ?? (view.player.action == .clap ? .jump:.clap))
+            } else if hasSlot {view.randomAction()}
+        }
+        let action = (pinned || dancing || hasSlot || acknowledging) ? view.player.action : nil
         if let line = selectLine(.click,action:action,pinned:pinned,rapid:rapid) {
             let cue = line.group.clipCues?[line.text].map { view.player.entryDuration + $0 } ?? line.group.delay ?? 0
-            showLine(line,occasion:.click,delay:pinned || rapid ? 0 : cue)
+            showLine(line,occasion:.click,delay:acknowledging || pinned || rapid ? 0 : cue)
         }
     }
     private func showLine(_ line: DialogueLine, occasion kind: CompanionOccasion, delay: Double = 0) {
@@ -397,12 +407,35 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         setTransient(line.text)
         renderBubble()
     }
-    private func speakTasks(_ tasks: [PetTask]) {
-        if !session.available { deferredSpeech.append(contentsOf:tasks); return }
-        for task in tasks {
-            words.tasks[task.id] = ""
-            speech.enqueue(PetSpeech.taskIntro+task.title,from:.task(task.id))
+    private func presentReminders(_ tasks:[PetTask]) {
+        guard session.available,let first=tasks.first else {return}
+        speech.cancel {source in
+            if case .task = source {return true}
+            return source == .hourly
         }
+        words.tasks.removeAll()
+        words.message=nil
+        let now=ProcessInfo.processInfo.systemUptime
+        for task in tasks {
+            reminderEnds[task.id]=now+Double(task.reminderDuration)
+        }
+        let preferred=tasks.lazy.compactMap { $0.reminder?.action.flatMap(PetAction.init(rawValue:)) }.first
+        if let action=preferred ?? activeProfile.reminderAction {play(action)}
+        words.tasks[first.id]=""
+        speech.enqueue(PetSpeech.taskIntro+first.title,from:.task(first.id),within:Double(first.reminderDuration)-0.4)
+    }
+    private func expireReminders(at now:Double) {
+        guard let next=reminderEnds.values.min(),next<=now else {return}
+        updateReminders(shownTasks.filter { (reminderEnds[$0.id] ?? .infinity)>now })
+    }
+    private func updateReminders(_ live:[PetTask]) {
+        guard live != shownTasks else {return}
+        let ids=Set(live.map(\.id))
+        speech.cancel {if case .task(let id)=$0 {return !ids.contains(id)};return false}
+        words.tasks=words.tasks.filter {ids.contains($0.key)}
+        reminderEnds=reminderEnds.filter {ids.contains($0.key)}
+        shownTasks=live
+        renderBubble()
     }
     private func clearTransient() {
         speech.cancel { if case .task = $0 { return false }; return true }
@@ -425,22 +458,21 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     }
     private func showBubble(_ tasks:[PetTask],_ message:String){
         if occasion != nil { clearTransient() }
-        speech.cancel { $0 == .hourly }
-        words.message = nil
-        if !hourlyMessage.isEmpty { armBubbleTimer(seconds:8) }
         let fresh = tasks.filter { t in !shownTasks.contains(where:{$0.id == t.id}) }
         shownTasks.append(contentsOf:fresh)
         if !message.isEmpty {
-            setTransient(message)
+            speech.cancel {$0 == .hourly}
+            words.message=nil
+            hourlyMessage=message
+            armBubbleTimer(seconds:Double(ReminderPlan.defaultDuration))
             if shownTasks.isEmpty && session.available {
                 words.message = ""
-                bubbleTimer?.invalidate()
                 speech.enqueue(message,from:.hourly)
+                if let action=activeProfile.reminderAction {play(action)}
             }
         }
+        presentReminders(fresh)
         renderBubble()
-        speakTasks(fresh)
-        if let action=activeProfile.reminderAction {play(action)}
     }
     private func renderBubble(){
         guard !shownTasks.isEmpty || !hourlyMessage.isEmpty else {closeBubble();return}
@@ -456,7 +488,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     }
     private func closeBubble(){
         speech.cancel { _ in true }
-        deferredSpeech.removeAll()
+        reminderEnds.removeAll()
         pendingLine = nil; speakingMood = nil; words.message = nil; words.tasks.removeAll()
         bubbleAnchor = BubbleAnchor()
         bubbleSize = nil
@@ -465,7 +497,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         bubbleTimer?.invalidate();bubbleTimer=nil;hourlyMessage="";shownTasks=[];bubble?.orderOut(nil)
     }
     private func placeBubble(){
-        guard let b = bubble, let size = bubbleSize, let screen = panel.screen?.visibleFrame else { return }
+        guard session.available,let b = bubble, let size = bubbleSize, let screen = panel.screen?.visibleFrame else { return }
         if let pendingLine, ProcessInfo.processInfo.systemUptime < pendingLine.readyAt {
             if b.isVisible { b.orderOut(nil) }
             return
@@ -493,7 +525,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         if b.frame != placement.frame { b.setFrame(placement.frame,display:false) }
         if bubbleTail != placement.tail {
             let content = BubbleContent(tasks:shownTasks,message:hourlyMessage,tail:placement.tail,compact:compact,words:words,
-                act:{ [weak self] task, done in self?.library.respond(to:task,complete:done) },
+                complete:{ [weak self] task in self?.library.completeReminder(task) },
                 close:{ [weak self] in self?.closeBubble() })
             let host = NSHostingView(rootView:content)
             host.sizingOptions = []

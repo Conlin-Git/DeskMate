@@ -347,13 +347,12 @@ do {
     lib.set(task);lib.set(second);reminder.fire(now:now);reminder.fire(now:now)
     try check(events.count==1 && events[0].count==2,"合并到期，重复唤醒去重")
     task.due=now.addingTimeInterval(600);task.delivered=false;lib.set(task);reminder.fire(now:now.addingTimeInterval(601))
-    try check(events.count==2,"稍后十分钟")
+    try check(events.count==2,"修改提醒时间后按新时间触发")
     task.done=true;lib.set(task);lib.set(second,delete:true)
     let reload=try Library(directory:db,defaults:prefs)
     try check(reload.tasks.count==1 && reload.tasks[0].done,"完成删除与重启")
     lib.hourly=true;lib.hourlyText="抬头休息";reminder.fire(now:Reminders.upcomingHour(now)!)
     try check(events.count==3 && events.last?.count==0,"整点文案")
-    print("第三阶段通过：SQLite 增改完成删除、合并补提醒、去重、推迟和整点。")
     lib.hourly=false;lib.hourly=true
     let hour=Reminders.upcomingHour(Date())!
     let simultaneous=PetTask(title:"同时到点",due:hour)
@@ -365,10 +364,12 @@ do {
     var edit=simultaneous;edit.title="修改标题"
     try check(lib.saveEdit(edit,original:simultaneous),"保存编辑")
     try check(lib.tasks.first(where:{$0.id==edit.id})!.delivered,"标题编辑保留已提醒状态")
-    lib.respond(to:delivered,complete:true);lib.respond(to:delivered,complete:false)
+    lib.completeReminder(delivered);lib.completeReminder(delivered)
     try check(lib.tasks.first(where:{$0.id==edit.id})!.done,"过期按钮不能重新打开已完成待办")
     lib.set(edit,delete:true)
     try check(!lib.saveEdit(edit,original:simultaneous),"已删除待办不会被旧编辑器恢复")
+    try checkReminderPlans(in:out)
+    print("第三阶段通过：旧待办兼容、单次与按星期提醒、持续时间和动作持久化、到期去重与整点。")
     try checkBubblePlacement()
     try checkCompanion(lib,defaults:prefs)
     print("第四阶段通过：开机、解锁、睡眠、闲聊计时、待办优先和开关持久化。")

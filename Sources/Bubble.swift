@@ -124,7 +124,7 @@ struct BubbleContent: View {
     let tasks: [PetTask], message: String, tail: BubbleTail
     let compact: Bool
     @ObservedObject var words: BubbleWords
-    let act: (PetTask,Bool)->Void, close: ()->Void
+    let complete:(PetTask)->Void, close:()->Void
 
     private static func companionText(_ message: String) -> (title: String?, line: String) {
         let prefix = DialogueText.reminderPrefix
@@ -140,8 +140,8 @@ struct BubbleContent: View {
             let headerWidth = ((text.title ?? "") as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:11,weight:.medium)]).width
             return CGSize(width:ceil(max(headerWidth,textWidth))+48,height:text.title == nil ? 63 : 80)
         }
-        let extra = message.isEmpty ? 0 : 72
-        return CGSize(width:264,height:tasks.isEmpty ? 144 : min(320,92+extra+tasks.count*72))
+        let extra = message.isEmpty ? 0 : 56
+        return CGSize(width:264,height:tasks.isEmpty ? 112 : min(290,90+extra+tasks.count*50))
     }
 
     var body: some View {
@@ -163,7 +163,7 @@ struct BubbleContent: View {
             } else {
                 VStack(alignment:.leading,spacing:6) {
                     HStack {
-                        Text(tasks.isEmpty ? "整点提醒" : "待办提醒").font(.caption.bold())
+                        Text("Misaka 提醒您").font(.caption.bold())
                         Spacer()
                         Button(action:close){Image(systemName:"xmark")}.buttonStyle(.plain).accessibilityLabel("关闭提醒")
                     }
@@ -173,14 +173,12 @@ struct BubbleContent: View {
                             VStack(alignment:.leading,spacing:7) {
                                 ForEach(tasks) { task in
                                     RevealedText(full:task.title,visible:words.tasks[task.id]).fixedSize(horizontal:false,vertical:true)
-                                    HStack {
-                                        Button("完成"){act(task,true)}
-                                        Button("10 分钟后"){act(task,false)}
-                                    }.controlSize(.small)
+                                    if !task.isAlarm {Button("完成"){complete(task)}.controlSize(.small)}
                                 }
                             }.frame(maxWidth:.infinity,alignment:.leading)
                         }
                     }
+                    Text("点击 Misaka 收起").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.horizontal,29).padding(.vertical,23)
                     .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             }

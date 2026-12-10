@@ -1,5 +1,43 @@
 import AppKit
 
+func checkReminderPlans(in directory:URL)throws {
+    let legacy=try JSONDecoder().decode(PetTask.self,from:Data("{\"id\":\"legacy\",\"title\":\"喝水\",\"due\":0,\"done\":false,\"delivered\":false}".utf8))
+    try check(!legacy.isAlarm && legacy.reminder==nil && legacy.reminderDuration==15 && legacy.reminderPending,"旧提醒无需迁移即可读取")
+    try check(ReminderPlan.durations==[5,15,25,35,45,55,60],"提醒时长档位")
+    let prefs=UserDefaults(suiteName:"local.deskmate.tests.reminders.\(UUID())")!
+    let location=directory.appendingPathComponent("reminders-\(UUID())")
+    let library=try Library(directory:location,defaults:prefs)
+    let reminder=Reminders(library)
+    let now=Date()
+    let calendar=Calendar.current
+    let parts=calendar.dateComponents([.hour,.minute,.weekday],from:now.addingTimeInterval(3600))
+    let one=ReminderPlan(hour:parts.hour!,minute:parts.minute!,duration:5,action:"Clap")
+    let weekly=ReminderPlan(hour:one.hour,minute:one.minute,weekdays:[parts.weekday!],duration:60,action:"Jump")
+    try check(one.nextDate(after:now)==weekly.nextDate(after:now),"同一时刻可指定单次或每周提醒")
+    try check(library.addAlarm(one,now:now),"保存独立单次提醒")
+    let task=PetTask(title:"起身走走",due:nil)
+    library.set(task)
+    try check(library.saveReminder(weekly,for:task,now:now),"保存待办的按星期提醒")
+    let restored=try Library(directory:location,defaults:prefs)
+    try check(restored.tasks.first(where:\.isAlarm)?.reminder==one && restored.tasks.last?.reminder==weekly,
+              "重复、动作和持续时长均可从数据库恢复")
+    var events=[[PetTask]]()
+    reminder.onFire={items,_ in events.append(items)}
+    let due=one.nextDate(after:now)!
+    reminder.fire(now:due.addingTimeInterval(0.2))
+    reminder.fire(now:due.addingTimeInterval(0.2))
+    try check(events.count==1 && events[0].count==2,"同分钟提醒合并，重复唤醒不会再次触发")
+    let scheduled=library.tasks.last!
+    try check(scheduled.delivered && scheduled.reminderPending && scheduled.due==weekly.nextDate(after:due),"每周提醒触发后安排下一周")
+    try check(!library.tasks[0].reminderPending,"独立单次提醒只触发一次")
+    var adjusted=weekly;adjusted.duration=25;adjusted.action="Waving"
+    try check(library.saveReminder(adjusted,for:scheduled,now:due),"可单独调整提示动作和持续时间")
+    try check(library.tasks.last?.due==scheduled.due && library.tasks.last?.reminder==adjusted,"更新显示选项时保留下一次安排")
+    reminder.fire(now:scheduled.due!)
+    try check(events.count==2 && events[1].count==1 && events[1][0].reminderDuration==25,"下一周采用修改后的提醒设置")
+    try check(library.saveReminder(nil,for:task,now:now) && library.tasks.last?.due==nil,"移除提醒保留待办")
+}
+
 func checkCompanion(_ library: Library, defaults: UserDefaults) throws {
     try check(DesktopSession.bootID != nil && DesktopSession.bootID == DesktopSession.bootID,"可读取稳定的本次开机标识")
     var schedule = CompanionSchedule(now:0,available:true,firstBoot:true)
