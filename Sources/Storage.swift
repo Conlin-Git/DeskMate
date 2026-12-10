@@ -165,10 +165,29 @@ final class Library:ObservableObject {
     func profile(_ id:String)->Profile {profiles.first(where:{$0.id==id}) ?? .original}
     func save(_ p:Profile) {
         if let i=profiles.firstIndex(where:{$0.id==p.id}) {profiles[i]=p} else {profiles.append(p)}
+        saveProfiles()
+    }
+    private func saveProfiles() {
         defaults.set(try? JSONEncoder().encode(profiles),forKey:"profiles")
     }
     func select(_ id:String){active=id;defaults.set(id,forKey:"activeProfile")}
     func folder(_ id:String)->URL {directory.appendingPathComponent("Models").appendingPathComponent(id)}
+    func removeImportedProfile(_ id:String)->Bool {
+        guard !id.isEmpty, id != "original", id != ".", id != "..", !id.contains("/"),
+              profiles.contains(where:{$0.id==id}) else {return false}
+        let model=folder(id)
+        let files=FileManager.default
+        do {
+            if files.fileExists(atPath:model.path) {try files.trashItem(at:model,resultingItemURL:nil)}
+        } catch {
+            self.error="无法移除导入角色。"+error.localizedDescription
+            return false
+        }
+        if active==id {select("original")}
+        profiles.removeAll {$0.id==id}
+        saveProfiles()
+        return true
+    }
     func importFile(_ url:URL,completion:@escaping (Profile,ImportedModel)->Void) {
         guard !importing else{return}
         importing=true

@@ -327,6 +327,38 @@ do {
     native.onApply={profile,prepared in applied=profile.yaw==previewYaw && previewYaw != 0 && prepared===model}
     native.apply()
     try check(applied,"应用时传递预览中的模型和草稿")
+    let removalDirectory=out.appendingPathComponent("role-removal-\(UUID())")
+    let removalPrefs=UserDefaults(suiteName:"local.deskmate.tests.roles.\(UUID())")!
+    let modelLibrary=try Library(directory:removalDirectory,defaults:removalPrefs)
+    var original=Profile.original
+    original.yaw=0.42
+    modelLibrary.save(original)
+    let activeImport=Profile(id:UUID().uuidString,name:"当前导入角色")
+    let missingImport=Profile(id:UUID().uuidString,name:"缓存已缺失的角色")
+    let importedFolder=modelLibrary.folder(activeImport.id)
+    try FileManager.default.createDirectory(at:importedFolder.deletingLastPathComponent(),withIntermediateDirectories:true)
+    try FileManager.default.copyItem(at:dirs[2],to:importedFolder)
+    modelLibrary.save(activeImport)
+    modelLibrary.save(missingImport)
+    modelLibrary.select(activeImport.id)
+    let removalStudio=Studio(library:modelLibrary,character:c,tab:0)
+    let deadline=Date().addingTimeInterval(3)
+    while removalStudio.loading && Date()<deadline {RunLoop.current.run(until:Date().addingTimeInterval(0.01))}
+    try check(removalStudio.preview?.imported != nil,"导入角色可在移除前预览")
+    var restoredDesktop:[String]=[]
+    removalStudio.onActiveProfileRemoved={ profile in restoredDesktop.append(profile.id) }
+    try check(!modelLibrary.removeImportedProfile("original"),"内置角色受保护")
+    removalStudio.removeImportedProfile(missingImport)
+    try check(modelLibrary.active==activeImport.id && removalStudio.draft.id==activeImport.id && restoredDesktop.isEmpty,
+              "缓存缺失的导入角色可移除，其他选择保留")
+    removalStudio.removeImportedProfile(activeImport)
+    removalStudio.removeImportedProfile(activeImport)
+    try check(modelLibrary.active==original.id && removalStudio.draft.id==original.id && removalStudio.draft.yaw==original.yaw &&
+              removalStudio.preview?.imported==nil && restoredDesktop==[original.id],"移除当前导入角色后恢复内置角色与已保存视角")
+    try check(!FileManager.default.fileExists(atPath:importedFolder.path) && FileManager.default.fileExists(atPath:dirs[2].path),
+              "只移除应用内的导入副本")
+    let reopenedLibrary=try Library(directory:removalDirectory,defaults:removalPrefs)
+    try check(reopenedLibrary.active==original.id && reopenedLibrary.profiles.map(\.id)==[original.id],"重启后保留移除结果")
     cycle.play(.clap,at:200,repeating:true)
     let duration=c.duration(.clap), dt=0.12
     cycle.tick(200+0.34+duration+dt)

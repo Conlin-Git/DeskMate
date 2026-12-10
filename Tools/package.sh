@@ -21,7 +21,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='新增定时提醒编辑器，独立提醒和待办都可设置时分、按星期重复、显示时长和提示动作。Misaka 到点以气泡提醒，轻点人物可收起提醒并切换到互动台词。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='「角色与动作」支持移除导入的 FBX 角色。应用内的导入副本移到废纸篓，源文件保留。移除正在桌面使用的导入角色时，自动切回内置 Misaka。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})

@@ -295,6 +295,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         if studio==nil || settings==nil {
             let editor=Studio(library:library,character:view.player.character,tab:tab)
             editor.onApply={ [weak self] p,model in self?.apply(p,model:model);self?.settings?.close() }
+            editor.onActiveProfileRemoved={ [weak self] p in self?.apply(p,model:nil) }
             let content=SettingsView(studio:editor,library:library,notify:{[weak self] in
                 self?.reminders.requestNotifications{[weak self] message in self?.library.error=message}
             },update:{[weak self] in self?.checkUpdates()})

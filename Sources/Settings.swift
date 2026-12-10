@@ -25,6 +25,7 @@ final class Studio:ObservableObject {
     @Published var action="Waving"
     @Published var tab:Int {didSet {if tab==0 {openPreview()}}}
     var onApply:((Profile,ImportedModel?)->Void)?
+    var onActiveProfileRemoved:((Profile)->Void)?
     init(library:Library,character:Character,tab:Int) {
         self.library=library;self.character=character;self.tab=tab
         let active=library.profile(library.active)
@@ -54,6 +55,10 @@ final class Studio:ObservableObject {
             let result=Result {try ImportedModel(directory:folder)}
             DispatchQueue.main.async { [weak self] in
                 guard let self,self.selection==request else {return}
+                guard self.library.profiles.contains(where:{$0.id==profile.id}) else {
+                    self.choose(self.library.profile("original"))
+                    return
+                }
                 switch result {
                 case .success(let model):self.display(profile,model:model)
                 case .failure(let error):
@@ -63,6 +68,13 @@ final class Studio:ObservableObject {
                 }
             }
         }
+    }
+    func removeImportedProfile(_ profile:Profile) {
+        let wasActive=library.active==profile.id
+        guard library.removeImportedProfile(profile.id) else {return}
+        let original=library.profile("original")
+        if draft.id==profile.id {choose(original)}
+        if wasActive {onActiveProfileRemoved?(original)}
     }
     func play(_ id:String) {
         guard !loading,let preview,preview.animated,let a=PetAction(rawValue:id) else{return}
@@ -101,6 +113,7 @@ struct SettingsView:View {
     @ObservedObject var library:Library
     let notify:()->Void,update:()->Void
     @State private var showMap=false
+    @State private var removingProfile:Profile?
     @State private var login=SMAppService.mainApp.status
     var body:some View {
         TabView(selection:$studio.tab){
@@ -108,9 +121,21 @@ struct SettingsView:View {
                 if let preview=studio.preview {
                     HStack(alignment:.top,spacing:16){
                         VStack(alignment:.leading,spacing:12){
-                            HStack{Picker("角色",selection:Binding(get:{studio.draft.id},set:{studio.choose(library.profile($0))})){
-                                ForEach(library.profiles){Text($0.name).tag($0.id)}
-                            };Button(library.importing ? "导入中…" : "导入 FBX…"){studio.importModel()}.disabled(library.importing)}
+                            HStack {
+                                Picker("角色",selection:Binding(get:{studio.draft.id},set:{studio.choose(library.profile($0))})) {
+                                    ForEach(library.profiles){Text($0.name).tag($0.id)}
+                                }
+                                Button(library.importing ? "导入中…" : "导入 FBX…"){studio.importModel()}.disabled(library.importing)
+                                let imported=library.profiles.filter {$0.id != "original"}
+                                if !imported.isEmpty {
+                                    Menu {
+                                        ForEach(imported) {profile in
+                                            Button(profile.name,role:.destructive){removingProfile=profile}
+                                        }
+                                    } label: {Image(systemName:"trash")}
+                                        .fixedSize().accessibilityLabel("移除导入角色").help("移除导入角色")
+                                }
+                            }
                             PreviewSurface(surface:preview).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:14))
                             HStack{Text("滚轮或触控板横滑旋转").font(.caption).foregroundStyle(.secondary);Spacer()
                                 if preview.imported?.joints.isEmpty == false {Button("骨骼映射…"){showMap=true}}
@@ -180,6 +205,13 @@ struct SettingsView:View {
             AboutView(update:update).tabItem{Label("关于",systemImage:"info.circle")}.tag(3)
         }.frame(minWidth:660,minHeight:500)
         .sheet(isPresented:$showMap){MappingView(studio:studio)}
+        .confirmationDialog("移除导入角色？",isPresented:Binding(get:{removingProfile != nil},set:{if !$0 {removingProfile=nil}}),
+                            titleVisibility:.visible,presenting:removingProfile) {profile in
+            Button("移除角色",role:.destructive){studio.removeImportedProfile(profile)}
+            Button("取消",role:.cancel){}
+        } message: {profile in
+            Text("「\(profile.name)」的导入副本将移到废纸篓。")
+        }
         .alert("Misaka",isPresented:Binding(get:{!library.error.isEmpty},set:{if !$0{library.error=""}})){Button("好"){library.error=""}} message:{Text(library.error)}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in login=SMAppService.mainApp.status}
     }
