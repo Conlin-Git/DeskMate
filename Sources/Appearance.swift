@@ -53,8 +53,11 @@ enum Appearance {
         result = mix(result, float3(0.90,0.905,0.925) + (lum-0.56)*0.9, shirt);
         result = mix(result, float3(0.47,0.45,0.515) + (lum-0.15)*1.17, skirt);
         result = mix(result, float3(0.91,0.91,0.93) + (lum-0.55), sock);
-        float shoe = (1.0-smoothstep(0.052,0.08,p.y)) * (1.0-smoothstep(0.37,0.52,lum));
-        result = mix(result, src * 1.1 + 0.035, shoe);
+        float shoe = (1.0-smoothstep(0.039,0.055,p.y)) +
+            (1.0-smoothstep(0.048,0.070,p.y)) * (1.0-smoothstep(0.36,0.56,lum));
+        float3 leather = float3(0.32,0.202,0.155) + clamp(lum-0.22,-0.09,0.22)*0.68;
+        float sole = 1.0-smoothstep(0.008,0.014,p.y);
+        result = mix(result, mix(leather,leather*0.58,sole), clamp(shoe,0.0,1.0));
         _surface.diffuse.rgb = pow(clamp(result,0.0,1.0),float3(2.2));
         """
     ]

@@ -11,3 +11,5 @@ FBX 导入使用 ufbx，软件更新使用 Sparkle。许可证随包附带。
 手动更新清单 https://github.com/Conlin-Git/DeskMate/releases/latest/download/appcast.xml
 
 桌面播放：默认待机，每 15 秒从当前角色的八个动作中随机播放一次。右键选择具体动作会持续循环；切回「自动 · 待机与随机动作」后恢复待机。也可在「角色与动作 → 桌面播放」中设置，再点「放到桌面」。固定期间，点击宠物和提醒气泡都不会改变动作。misakapet://action/Run 固定跑步，misakapet://action/auto 恢复自动。
+
+桌宠大小可选小号、屏高的 1/4（默认）和 1/3，滚轮可微调。菜单中的「交叉步比耶」可直接固定展示。

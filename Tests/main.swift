@@ -20,6 +20,20 @@ do {
     _=NSApplication.shared
     let c=try Character(resources:Bundle.main.resourceURL!)
     let view=PetView(character:c)
+    let pelvis=c.bones.first{$0.name=="mixamorig:Hips"}!
+    let crown=c.bones.first{$0.name=="mixamorig:HeadTop_End"}!
+    let fraction=pelvis.simdWorldPosition.y/crown.simdWorldPosition.y
+    try check(abs(fraction-0.618)<0.001,"站姿髋线位于全身高度的黄金分割点")
+    c.apply(c.sample(.peace,c.duration(.peace)*0.5))
+    func joint(_ name:String)->SIMD3<Float> {c.bones.first{$0.name=="mixamorig:"+name}!.simdWorldPosition}
+    let right=joint("RightFoot"),left=joint("LeftFoot")
+    try check(right.x>left.x && right.z>left.z && right.y<left.y,"比耶时右脚交叉在前、后脚抬起")
+    try check(joint("RightHand").x<joint("RightForeArm").x && joint("RightHand").y>joint("RightForeArm").y,"右手朝外抬起比耶")
+    view.zoom=1.3;view.updateCamera()
+    try check(view.cameraNode.camera!.orthographicScale==PetView.desktopProjectionHeight/2,"桌面放大保留脚底取景")
+    view.preview=true;view.updateCamera()
+    try check(Double(view.cameraNode.simdPosition.y)-view.cameraNode.camera!.orthographicScale < -0.03,"预览最大缩放仍保留鞋底边距")
+    view.preview=false
     let model=try ImportedModel(directory:dirs[0])
     view.show(model,profile:.original)
     try check(model.canAnimate,"标准骨架自动映射")

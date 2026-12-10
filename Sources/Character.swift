@@ -34,7 +34,7 @@ struct PetAction: RawRepresentable, Hashable {
 }
 
 struct BoneInfo: Decodable { let name: String; let parent: Int; let rest, inverse: [Float] }
-struct ClipInfo: Decodable { let name: String; let offset, frames: Int }
+struct ClipInfo: Decodable { let name: String; let offset, frames: Int; let lift:[Float]? }
 struct MeshInfo: Decodable { let name: String; let vertices, triangles: Int }
 struct RigInfo: Decodable { let bones: [BoneInfo]; let clips: [ClipInfo]; let meshes: [MeshInfo] }
 struct PetError: LocalizedError { let errorDescription: String?; init(_ s: String) { errorDescription = s } }
@@ -96,7 +96,7 @@ private struct ActionGaze {
         let bind=chain.reduce(simd_quatf(real:1,imag:.zero)) {$0 * Transform(bones[$1].rest).rotation}
         localForward=bind.inverse.act(SIMD3(0,0,1))
     }
-    func fit(_ action:PetAction, pose:inout [Transform]) {
+    func fit(_ action:PetAction, pose:inout [Transform], lift:Float) {
         guard chain.count>=3 else{return}
         let head=chain[chain.count-1], neck=chain[chain.count-2], hips=chain[0]
         let parent=chain.dropLast(2).reduce(simd_quatf(real:1,imag:.zero)) {$0 * pose[$1].rotation}
@@ -116,9 +116,7 @@ private struct ActionGaze {
             aimYaw=heading+3*deg*tanh(delta/(16*deg))
             aimPitch=1.4+1.4*tanh((pitch+8)/14)
             if action == .jump {
-                // The baked hip rises about 12 cm above its standing height.
-                let height=min(1,max(0,(pose[hips].position.y-0.63)/0.12))
-                aimPitch=2+5*height
+                aimPitch=2+5*lift
             }
         case "Annoyed":
             aimPitch=0.8+0.8*tanh((pitch+20)/8)
@@ -215,7 +213,9 @@ final class Character {
                 SCNGeometrySource(data:data,semantic:kind,vectorCount:n,usesFloatComponents:floating,
                                   componentsPerVector:number,bytesPerComponent:byteSize,dataOffset:offset,dataStride:stride)
             }
-            var sources = [source(vertices,.vertex,3,4,0,32),source(vertices,.normal,3,4,12,32),
+            let shaped = mesh.name=="character" ? try bytes("character.figure") : vertices
+            guard shaped.count==vertices.count else {throw PetError("角色比例网格不完整")}
+            var sources = [source(shaped,.vertex,3,4,0,32),source(shaped,.normal,3,4,12,32),
                                                 source(vertices,.texcoord,2,4,24,32)]
             if mesh.name == "character" {
                 sources.append(Appearance.bindCoordinates(vertices: vertices))
@@ -287,7 +287,8 @@ final class Character {
         return result
     }
     func sample(_ a:PetAction,_ time:Double,into out:inout [Transform]) {
-        defer {actionGaze.fit(a,pose:&out)}
+        var lift:Float=0
+        defer {actionGaze.fit(a,pose:&out,lift:lift)}
         guard let clip=clips[a] else {
             guard loadedAction == a else {out=rest;return}
             let count=bones.count, frame=min(Double(loadedFrames.count/count-1),max(0,time*30))
@@ -298,6 +299,9 @@ final class Character {
         let f=min(Double(clip.frames-1),max(0,time*30))
         let k=Int(f), t=Float(f-Double(k)), count=bones.count
         let i=clip.offset/10+k*count, j=clip.offset/10+min(k+1,clip.frames-1)*count
+        if let heights=clip.lift, heights.count==clip.frames {
+            lift=heights[k]+(heights[min(k+1,clip.frames-1)]-heights[k])*t
+        }
         let t2=t*t, h=t2*(3-2*t), left=t*(1-t)*(1-t), right=t2*(t-1)
         for b in 0..<count {
             let a=frames[i+b], end=frames[j+b], u=tangents[i+b], v=tangents[j+b]
@@ -327,7 +331,7 @@ final class Character {
     }
 
     var gazeOrigin: SIMD3<Float> {
-        let point = eyeBindInverse * SIMD4<Float>(0.001, 1.052, 0.0495, 1)
+        let point = eyeBindInverse * SIMD4<Float>(0.0008, 1.072, 0.0414, 1)
         return SIMD3(point.x, point.y, point.z)
     }
 

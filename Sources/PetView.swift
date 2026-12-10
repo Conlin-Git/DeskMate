@@ -8,6 +8,8 @@ final class PetView: SCNView {
     var slots:[PetAction]=[]
     var onCamera:((Float,Double)->Void)?
     var zoom=1.0
+    static let desktopProjectionHeight=1.59
+    var standingHeight:Double {imported == nil ? 1.17435:1.25}
     var animated:Bool {imported?.canAnimate ?? true}
     func show(_ model:ImportedModel?, profile:Profile) {
         let now=ProcessInfo.processInfo.systemUptime
@@ -92,10 +94,11 @@ final class PetView: SCNView {
         updateCamera()
     }
     func updateCamera() {
-        let target=SIMD3<Float>(0,0.66,0)
+        let halfHeight=preview ? max(standingHeight*0.54,Self.desktopProjectionHeight/(2*zoom)):Self.desktopProjectionHeight/2
+        let target=SIMD3<Float>(0,Float(min(0.66,halfHeight-0.035)),0)
         cameraNode.simdPosition=target+SIMD3(sin(yaw),0,cos(yaw))*3
         cameraNode.simdOrientation=simd_quatf(angle:yaw,axis:SIMD3(0,1,0))
-        cameraNode.camera?.orthographicScale=0.795/zoom
+        cameraNode.camera?.orthographicScale=halfHeight
         needsDisplay=true
     }
     override func accessibilityPerformPress()->Bool { randomAction();return true }

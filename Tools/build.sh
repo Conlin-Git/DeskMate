@@ -31,6 +31,8 @@ else
     cp Assets/catalog.json "$CONTENTS/Resources/"
     rm -r "$extracted"
 fi
+swiftc -O -module-cache-path "$BUILD/swift-cache" Tools/figure.swift -o "$BUILD/figure"
+"$BUILD/figure" "$CONTENTS/Resources"
 cp Info.plist "$CONTENTS/"
 cp Brand/MisakaStatusTemplate.pdf PetIcon.icns 使用说明.txt "$CONTENTS/Resources/"
 cp Vendor/ufbx/LICENSE "$CONTENTS/Resources/ufbx-LICENSE.txt"
