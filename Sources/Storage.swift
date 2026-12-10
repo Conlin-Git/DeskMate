@@ -17,6 +17,19 @@ struct Profile: Codable, Identifiable {
     var reminder=7, yaw:Float=0, zoom:Double=1, mapping:[String:Int]=[:]
     static let original=Profile(id:"original",name:"御坂美琴")
 }
+enum DesktopSize {
+    static let minimum = 0.10
+    static let standard = 0.25
+    static let maximum = 1.0/3.0
+
+    static func clamp(_ fraction: Double) -> Double {
+        fraction.isFinite ? min(maximum,max(minimum,fraction)) : standard
+    }
+
+    static func windowHeight(fraction: Double, screenHeight: Double, characterHeight: Double) -> Double {
+        floor(screenHeight*clamp(fraction)*PetView.desktopProjectionHeight/characterHeight)
+    }
+}
 struct PetTask:Identifiable,Codable,Equatable {
     var id=UUID().uuidString
     var title:String
@@ -75,7 +88,8 @@ final class Library:ObservableObject {
     @Published var greetings: Bool { didSet { defaults.set(greetings,forKey:"greetings"); onCompanionChange?() } }
     @Published var chatter: Bool { didSet { defaults.set(chatter,forKey:"chatter"); onCompanionChange?() } }
     @Published var clickReplies: Bool { didSet { defaults.set(clickReplies,forKey:"clickReplies"); onCompanionChange?() } }
-    @Published var readAloud: Bool { didSet { defaults.set(readAloud,forKey:"readAloud"); onCompanionChange?() } }
+    @Published private(set) var desktopSize: Double
+    var onDesktopSizeChange: (() -> Void)?
     var onCompanionChange: (() -> Void)?
     var onSchedule:(()->Void)?, onChangeTask:((PetTask,Bool)->Void)?
     init(directory:URL,defaults:UserDefaults = .standard)throws {
@@ -89,12 +103,32 @@ final class Library:ObservableObject {
             profile.slots=Profile.paddedSlots(saved.slots)
             return profile
         }
-        active=defaults.string(forKey:"activeProfile") ?? "original"
+        let selected = defaults.string(forKey:"activeProfile") ?? "original"
+        active=selected
+        let previous = all.first { $0.id == selected } ?? .original
+        let legacySize: Double
+        switch defaults.object(forKey:"desktopSizeDivisor") as? Int {
+        case 0:
+            let characterHeight = selected == "original" ? 1.17435 : 1.25
+            let screenHeight = NSScreen.main?.frame.height ?? 900
+            legacySize = 167*characterHeight/(PetView.desktopProjectionHeight*screenHeight)
+        case 3: legacySize = DesktopSize.maximum
+        default: legacySize = DesktopSize.standard
+        }
+        let initialSize = DesktopSize.clamp(defaults.object(forKey:"desktopSize") as? Double ?? legacySize*previous.zoom)
+        desktopSize = initialSize
+        defaults.set(initialSize,forKey:"desktopSize")
         greetings = defaults.object(forKey:"greetings") as? Bool ?? true
         chatter = defaults.object(forKey:"chatter") as? Bool ?? true
         clickReplies = defaults.object(forKey:"clickReplies") as? Bool ?? true
-        readAloud = defaults.object(forKey:"readAloud") as? Bool ?? true
         hourly=defaults.bool(forKey:"hourly");hourlyText=defaults.string(forKey:"hourlyText") ?? "起来走走，看看远处。"
+    }
+    func setDesktopSize(_ fraction: Double) {
+        let size = DesktopSize.clamp(fraction)
+        guard size != desktopSize else { return }
+        desktopSize = size
+        defaults.set(size,forKey:"desktopSize")
+        onDesktopSizeChange?()
     }
     func profile(_ id:String)->Profile {profiles.first(where:{$0.id==id}) ?? .original}
     func save(_ p:Profile) {

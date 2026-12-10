@@ -16,6 +16,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private var stopClock: (() -> Void)?
     private var nextAutoAction = 0.0
     private var lastAction: PetAction?
+    private var resizeAfterDrag = false
     private let defaults=UserDefaults.standard
     private let log=Logger(subsystem:"local.misaka.desktop-pet",category:"playback")
     private var library:Library!, reminders:Reminders!, studio:Studio?
@@ -32,7 +33,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private var book: DialogueBook!
     private let words = BubbleWords()
     private var clickRhythm = ClickRhythm()
-    private var pendingLine: (line:DialogueLine, source:PetSpeech.Source, readyAt:Double, silent:Bool)?
+    private var pendingLine: (line:DialogueLine, source:PetSpeech.Source, readyAt:Double)?
     private var speakingMood: FaceMood?
     private var leftDesktop: Date?, awayDuration: Double?
     private var lastChatSetting = true
@@ -59,8 +60,12 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
                 let problem=error.localizedDescription
                 try apply(.original);library.error="上次的角色载入失败，已恢复御坂美琴。"+problem
             }
-            view.onCamera={ [weak self] yaw,zoom in
-                guard let self else{return};var p=self.activeProfile;p.yaw=yaw;p.zoom=zoom;self.library.save(p);self.resizePet()
+            view.onCamera={ [weak self] yaw in
+                guard let self else{return};var p=self.activeProfile;p.yaw=yaw;self.library.save(p)
+            }
+            library.onDesktopSizeChange={ [weak self] in
+                self?.resizePet()
+                self?.savePosition()
             }
             reminders=Reminders(library)
             reminders.onFire={ [weak self] tasks,message in self?.showBubble(tasks,message) }
@@ -70,7 +75,14 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             NotificationCenter.default.addObserver(self,selector:#selector(screenLayoutChanged(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
             view.onAction = { [weak self] a in self?.play(a) }
             view.onTap = { [weak self] in self?.desktopTap() }
-            view.onMoved = { [weak self] in self?.savePosition() }
+            view.onMoved = { [weak self] in
+                guard let self else { return }
+                if self.resizeAfterDrag {
+                    self.resizeAfterDrag=false
+                    self.resizePet()
+                }
+                self.savePosition()
+            }
             view.onMenu = { [weak self] e in
                 guard let self else{return}
                 NSMenu.popUpContextMenu(self.makeMenu(),with:e,for:self.view)
@@ -118,7 +130,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
                 if case .task(let id) = source { self.words.tasks.removeValue(forKey:id) }
                 else { self.armBubbleTimer(seconds:2) }
             }
-            speech.unavailable = { [weak self] in self?.log.error("中文系统语音暂不可用，保留气泡提醒") }
             session.changed = { [weak self] available,greet in self?.sessionChanged(available,greetOnReturn:greet) }
             reminders.wake()
             if let url=queuedURL {queuedURL=nil;handleActionURL(url)}
@@ -186,14 +197,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         entry("检查更新…",#selector(checkUpdates));entry("关于 Misaka",#selector(showAbout))
         menu.addItem(.separator())
         let random=menu.addItem(withTitle:"随机动作",action:#selector(shuffle),keyEquivalent:"");random.target=self;random.tag=79
-        let size=menu.addItem(withTitle:"桌宠大小",action:nil,keyEquivalent:"")
-        size.tag=81
-        let sizes=NSMenu()
-        for (tag,name) in [(0,"小号"),(4,"屏幕高度的 1/4"),(3,"屏幕高度的 1/3")] {
-            let choice=sizes.addItem(withTitle:name,action:#selector(chooseSize(_:)),keyEquivalent:"")
-            choice.tag=tag;choice.target=self
-        }
-        size.submenu=sizes
         let reset=menu.addItem(withTitle:"恢复正面视角",action:#selector(resetCamera),keyEquivalent:"");reset.target=self
         let home=menu.addItem(withTitle:"移回屏幕右下角",action:#selector(moveHome),keyEquivalent:"");home.target=self
         let help=menu.addItem(withTitle:"操作与动作指令…",action:#selector(showHelp),keyEquivalent:"");help.target=self
@@ -202,9 +205,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         return menu
     }
     func menuNeedsUpdate(_ menu:NSMenu) {
-        for choice in menu.item(withTag:81)?.submenu?.items ?? [] {
-            choice.state=choice.tag==sizeDivisor ? .on:.off
-        }
         let active=view?.player.action
         menu.item(withTag:78)?.state=view.player.repeating ? .off:.on
         menu.item(withTag:77)?.title=active.map{(view.player.repeating ? "固定播放 · ":"正在播放 · ")+$0.title} ?? (activeProfile.name+" · 待机")
@@ -313,7 +313,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             lastChatSetting = library.chatter
             companion.resetChat(now:now)
         }
-        if !library.readAloud { speech.mute() }
         if let occasion {
             switch occasion {
             case .click where !library.clickReplies, .chat where !library.chatter,
@@ -347,13 +346,13 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         let action = (pinned || hasSlot) ? view.player.action : nil
         if let line = selectLine(.click,action:action,pinned:pinned,rapid:rapid) {
             let cue = line.group.clipCues?[line.text].map { view.player.entryDuration + $0 } ?? line.group.delay ?? 0
-            showLine(line,occasion:.click,delay:pinned || rapid ? 0 : cue,silent:rapid)
+            showLine(line,occasion:.click,delay:pinned || rapid ? 0 : cue)
         }
     }
-    private func showLine(_ line: DialogueLine, occasion kind: CompanionOccasion, delay: Double = 0, silent: Bool = false) {
+    private func showLine(_ line: DialogueLine, occasion kind: CompanionOccasion, delay: Double = 0) {
         occasion = kind
         let source: PetSpeech.Source = kind == .click ? .click : (kind == .chat ? .chat : .welcome)
-        pendingLine = (line,source,ProcessInfo.processInfo.systemUptime+delay,silent)
+        pendingLine = (line,source,ProcessInfo.processInfo.systemUptime+delay)
         words.message = ""
         setTransient(line.text)
         renderBubble()
@@ -362,7 +361,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         if !session.available { deferredSpeech.append(contentsOf:tasks); return }
         for task in tasks {
             words.tasks[task.id] = ""
-            speech.enqueue(PetSpeech.taskIntro+task.title,from:.task(task.id),audible:library.readAloud)
+            speech.enqueue(PetSpeech.taskIntro+task.title,from:.task(task.id))
         }
     }
     private func clearTransient() {
@@ -396,7 +395,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             if shownTasks.isEmpty && session.available {
                 words.message = ""
                 bubbleTimer?.invalidate()
-                speech.enqueue(message,from:.hourly,audible:false)
+                speech.enqueue(message,from:.hourly)
             }
         }
         renderBubble()
@@ -468,8 +467,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             bubbleTimer?.invalidate(); bubbleTimer = nil
             speakingMood = FaceMood(rawValue:pending.line.group.mood)
             book.displayed(pending.line)
-            speech.enqueue(pending.line.spoken,from:pending.source,key:pending.line.id,
-                           audible:library.readAloud && !pending.silent)
+            speech.enqueue(pending.line.spoken,from:pending.source,key:pending.line.id)
         }
     }
     @objc private func shuffle(){view.randomAction()}
@@ -478,21 +476,10 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     @objc private func showHelp(){
         if let url=Bundle.main.url(forResource:"使用说明",withExtension:"txt"){NSWorkspace.shared.open(url)}
     }
-    private var sizeDivisor:Int {
-        switch defaults.object(forKey:"desktopSizeDivisor") as? Int {
-        case 0:return 0
-        case 3:return 3
-        default:return 4
-        }
-    }
-    @objc private func chooseSize(_ sender:NSMenuItem) {
-        defaults.set(sender.tag,forKey:"desktopSizeDivisor")
-        view.zoom=1
-        var profile=activeProfile;profile.zoom=1;library.save(profile)
-        resizePet();savePosition()
-    }
     func windowDidChangeScreen(_ notification:Notification) {
-        if (notification.object as? NSWindow) === panel {resizePet()}
+        guard (notification.object as? NSWindow) === panel else { return }
+        if view.movedWindow { resizeAfterDrag=true }
+        else { resizePet() }
     }
     @objc private func screenLayoutChanged(_ notification:Notification) {resizePet()}
     private func resizePet() {fitPet(keepOrigin:false)}
@@ -500,8 +487,9 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         guard let panel,let view,let screen=panel.screen ?? NSScreen.main else{return}
         let bounds=screen.visibleFrame, old=panel.frame
         let aspect=153.0/167.0
-        let baseHeight=sizeDivisor==0 ? 167 : screen.frame.height/Double(sizeDivisor)*PetView.desktopProjectionHeight/view.standingHeight
-        let height=round(min(bounds.height,bounds.width/aspect,baseHeight*view.zoom))
+        let targetHeight=DesktopSize.windowHeight(fraction:library.desktopSize,screenHeight:screen.frame.height,
+                                                   characterHeight:view.standingHeight)
+        let height=floor(min(bounds.height,bounds.width/aspect,targetHeight))
         let width=round(height*aspect)
         let x=min(bounds.maxX-width,max(bounds.minX,keepOrigin ? old.minX:old.midX-width/2))
         let y=min(bounds.maxY-height,max(bounds.minY,old.minY))

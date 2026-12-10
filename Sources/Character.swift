@@ -35,7 +35,7 @@ struct PetAction: RawRepresentable, Hashable {
 
 struct BoneInfo: Decodable { let name: String; let parent: Int; let rest, inverse: [Float] }
 struct ClipInfo: Decodable { let name: String; let offset, frames: Int; let lift:[Float]? }
-struct MeshInfo: Decodable { let name: String; let vertices, triangles: Int }
+struct MeshInfo: Decodable { let name: String; let vertices, triangles: Int; let liningTriangles: Int? }
 struct RigInfo: Decodable { let bones: [BoneInfo]; let clips: [ClipInfo]; let meshes: [MeshInfo] }
 struct PetError: LocalizedError { let errorDescription: String?; init(_ s: String) { errorDescription = s } }
 
@@ -228,10 +228,8 @@ final class Character {
                 root.addChildNode(decals.root)
                 face = decals
             }
-            silhouette.addMesh(vertices:shaped,triangles:triangles,weights:weights,indices:ids,
-                               inverses:(inverse+[inverse[headIndex]]).map { simd_float4x4($0.scnMatrix4Value) })
-            let geometry = SCNGeometry(sources:sources,
-                elements:[SCNGeometryElement(data:triangles,primitiveType:.triangles,primitiveCount:mesh.triangles,bytesPerIndex:4)])
+            var elements = [SCNGeometryElement(data:triangles,primitiveType:.triangles,primitiveCount:mesh.triangles,bytesPerIndex:4)]
+            var silhouetteTriangles = triangles
             let mat = SCNMaterial()
             mat.lightingModel = .blinn
             mat.specular.contents = NSColor(calibratedWhite:0.055,alpha:1)
@@ -245,7 +243,22 @@ final class Character {
             } else if mesh.name == "chair" {
                 mat.diffuse.contents = NSColor(srgbRed:0.51,green:0.33,blue:0.22,alpha:1)
             } else { mat.diffuse.contents = NSColor(calibratedRed:0.84,green:0.57,blue:0.19,alpha:1) }
-            geometry.materials = [mat]
+            var materials = [mat]
+            if let count = mesh.liningTriangles {
+                let triangles = try bytes("character-lining.tri")
+                guard count > 0, triangles.count == count*12 else { throw PetError("裙内网格不完整") }
+                silhouetteTriangles.append(triangles)
+                elements.append(SCNGeometryElement(data:triangles,primitiveType:.triangles,primitiveCount:count,bytesPerIndex:4))
+                let lining = SCNMaterial()
+                lining.lightingModel = .blinn
+                lining.isDoubleSided = true
+                lining.diffuse.contents = NSColor.white
+                materials.append(lining)
+            }
+            let geometry = SCNGeometry(sources:sources,elements:elements)
+            geometry.materials = materials
+            silhouette.addMesh(vertices:shaped,triangles:silhouetteTriangles,weights:weights,indices:ids,
+                               inverses:(inverse+[inverse[headIndex]]).map { simd_float4x4($0.scnMatrix4Value) })
             let node = SCNNode(geometry:geometry)
             node.name = mesh.name
             node.skinner = SCNSkinner(baseGeometry:geometry,bones:bones + [eyes],boneInverseBindTransforms:inverse + [inverse[headIndex]],
@@ -397,6 +410,8 @@ final class Player {
     private var from: [Transform]
     private var first: [Transform], last: [Transform], breathPose: [Transform]
     private let standing: [Transform]
+    private let leftArmChain: [Int]
+    private var releasingWaist = false
     private var loopBlendDuration=0.0
     var entryDuration: Double { enter }
     private var start = 0.0, enter = 0.0, length = 0.0, leave = 0.0
@@ -406,6 +421,13 @@ final class Player {
         let neutral=character.standingPose()
         standing=neutral; from=neutral; pose=neutral
         first=neutral; last=neutral; breathPose=neutral
+        var chain = [Int]()
+        var joint = character.info.bones.firstIndex { $0.name == "mixamorig:LeftArm" } ?? -1
+        while joint >= 0 {
+            chain.append(joint)
+            joint = character.info.bones[joint].parent
+        }
+        leftArmChain = chain.reversed()
         character.apply(neutral)
     }
     func idle(_ time:Double)->[Transform] {
@@ -448,6 +470,7 @@ final class Player {
         character.sample(next,character.duration(next),into:&last)
         let riseFirst = action == .sit && next != .sit && time-start < enter+length+leave*0.6
         let reseat=action == .sit && next == .sit
+        releasingWaist = (action == .coinToss || action == .peace) && next.rawValue == "Waving"
         action=next; start=time
         enter = next == .sit && !reseat ? 1.12 : (riseFirst ? 1.08 : (next == .peace ? 0.65 : 0.34))
         length=character.duration(next)
@@ -463,6 +486,13 @@ final class Player {
         if t < enter {
             let k=t/enter
             blend(from,first,k)
+            if releasingWaist, let arm = leftArmChain.last {
+                // The left hand takes an outward arc as it leaves the waist.
+                let parent = leftArmChain.dropLast().reduce(simd_quatf(real:1,imag:.zero)) { $0 * pose[$1].rotation }
+                let arc = sin(Float(k)*Float.pi)
+                let outward = simd_quatf(angle:0.18*arc*arc,axis:parent.inverse.act(SIMD3(0,0,1)))
+                pose[arm].rotation = outward * pose[arm].rotation
+            }
         } else if repeating {
             let duration=character.duration(a)
             let seam=loopBlendDuration

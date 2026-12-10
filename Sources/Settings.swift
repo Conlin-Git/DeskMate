@@ -22,7 +22,7 @@ final class Studio:ObservableObject {
         guard preview==nil else {return}
         let view=PetView(character:Character(sharing:character))
         view.preview=true
-        view.onCamera={ [weak self] yaw,zoom in self?.draft.yaw=yaw;self?.draft.zoom=zoom }
+        view.onCamera={ [weak self] yaw in self?.draft.yaw=yaw }
         view.onAction={ [weak self] a in self?.play(a.rawValue) }
         preview=view
         choose(draft)
@@ -99,7 +99,7 @@ struct SettingsView:View {
                                 ForEach(library.profiles){Text($0.name).tag($0.id)}
                             };Button(library.importing ? "导入中…" : "导入 FBX…"){studio.importModel()}.disabled(library.importing)}
                             PreviewSurface(surface:preview).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:14))
-                            HStack{Text("拖动旋转 · 滚轮缩放").font(.caption).foregroundStyle(.secondary);Spacer()
+                            HStack{Text("滚轮或触控板横滑旋转").font(.caption).foregroundStyle(.secondary);Spacer()
                                 if preview.imported?.joints.isEmpty == false {Button("骨骼映射…"){showMap=true}}
                             }
                             if !preview.animated {Text("当前为静态展示。播放动作需要已蒙皮的人形骨架和完整映射。").font(.callout)}
@@ -141,11 +141,22 @@ struct SettingsView:View {
                     login=SMAppService.mainApp.status
                 }))
                 if login == .requiresApproval {Button("打开系统登录项设置"){SMAppService.openSystemSettingsLoginItems()}}
+                Section("桌宠大小") {
+                    Slider(value:Binding(get:{ library.desktopSize },set:library.setDesktopSize),
+                           in:DesktopSize.minimum...DesktopSize.maximum) {
+                        Text("人物高度")
+                    } minimumValueLabel: {
+                        Text("10%")
+                    } maximumValueLabel: {
+                        Text("1/3 屏高")
+                    }
+                    Text("当前占屏高 \(library.desktopSize.formatted(.percent.precision(.fractionLength(1))))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("桌宠陪伴") {
                     Toggle("开机登录和解锁时欢迎我", isOn:$library.greetings)
                     Toggle("每 15 分钟聊一句", isOn:$library.chatter)
                     Toggle("点击美琴时回应", isOn:$library.clickReplies)
-                    Toggle("朗读待办和陪伴气泡", isOn:$library.readAloud)
                 }
                 Section("软件更新"){
                     TextField("HTTPS 更新清单地址",text:$feed).textFieldStyle(.roundedBorder)

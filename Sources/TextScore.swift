@@ -18,7 +18,7 @@ struct TextScore: Codable {
     }
     let beats: [Beat]
     var duration: Double { beats.last?.end ?? 0 }
-    init(_ text: String, duration target: Double? = nil) {
+    init(_ text: String) {
         var time = 0.0, result = [Beat]()
         for letter in text {
             let token = String(letter)
@@ -37,8 +37,7 @@ struct TextScore: Codable {
             time += width
             result.append(Beat(end:time,opening:opening,closedLead:lead))
         }
-        let scale = target.flatMap { $0.isFinite && $0>0 && time>0 ? $0/time : nil } ?? 1
-        beats = result.map { Beat(end:$0.end*scale,opening:$0.opening,closedLead:$0.closedLead) }
+        beats = result
     }
     func frame(at t: Double) -> (count: Int, opening: Double) {
         guard t >= 0 else { return (0,0) }

@@ -9,8 +9,7 @@ final class PetView: SCNView {
     var conversationMood: FaceMood?
     var preview=false
     var slots:[PetAction]=[]
-    var onCamera:((Float,Double)->Void)?
-    var zoom=1.0
+    var onCamera:((Float)->Void)?
     static let desktopProjectionHeight=1.59
     var standingHeight:Double {imported == nil ? 1.17435:1.25}
     var animated:Bool {imported?.canAnimate ?? true}
@@ -29,7 +28,7 @@ final class PetView: SCNView {
             model.apply(source:player.character)
         }
         slots=profile.slots.compactMap{PetAction(rawValue:$0)}
-        yaw=profile.yaw;zoom=profile.zoom;updateCamera()
+        yaw=profile.yaw;updateCamera()
         setAccessibilityLabel(profile.name+"，点击播放动作")
     }
     func tick(_ time:Double) {
@@ -50,8 +49,14 @@ final class PetView: SCNView {
         return NSPoint(x:CGFloat(position.x),y:isFlipped ? bounds.height-CGFloat(position.y) : CGFloat(position.y))
     }
     override func scrollWheel(with event:NSEvent) {
-        zoom=min(1.3,max(0.65,zoom-Double(event.scrollingDeltaY)*0.012))
-        updateCamera();onCamera?(yaw,zoom)
+        rotateByScroll(horizontal:event.scrollingDeltaX,vertical:event.scrollingDeltaY,
+                       precise:event.hasPreciseScrollingDeltas)
+    }
+    func rotateByScroll(horizontal: CGFloat, vertical: CGFloat, precise: Bool) {
+        let delta = abs(horizontal) >= abs(vertical) ? horizontal : vertical
+        guard delta != 0 else { return }
+        orbit(dx:precise ? delta : delta*8)
+        onCamera?(yaw)
     }
     let cameraNode=SCNNode()
     private(set) var yaw: Float = 0
@@ -63,10 +68,11 @@ final class PetView: SCNView {
     var onTap: (() -> Void)?
     var onAction: ((PetAction) -> Void)?
     var onMoved: (() -> Void)?
-    private var firstPoint=NSPoint.zero, lastPoint=NSPoint.zero
+    private var firstPoint=NSPoint.zero
+    private var windowOriginAtPress=NSPoint.zero
     private let moveHoldDuration: TimeInterval = 0.35
     private var pressTime: TimeInterval = 0
-    private var movedWindow = false
+    private(set) var movedWindow = false
     private var dragging=false, secondary=false
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { false }
@@ -97,13 +103,13 @@ final class PetView: SCNView {
         setAccessibilityLabel("御坂美琴，点击随机播放动作")
     }
     required init?(coder:NSCoder) { fatalError() }
-    func resetView(){ yaw=0;updateCamera();onCamera?(yaw,zoom) }
+    func resetView(){ yaw=0;updateCamera();onCamera?(yaw) }
     func orbit(dx:CGFloat) {
         yaw=(yaw-Float(dx)*0.013).truncatingRemainder(dividingBy:2 * .pi)
         updateCamera()
     }
     func updateCamera() {
-        let halfHeight=preview ? max(standingHeight*0.54,Self.desktopProjectionHeight/(2*zoom)):Self.desktopProjectionHeight/2
+        let halfHeight=Self.desktopProjectionHeight/2
         let target=SIMD3<Float>(0,Float(min(0.66,halfHeight-0.035)),0)
         cameraNode.simdPosition=target+SIMD3(sin(yaw),0,cos(yaw))*3
         cameraNode.simdOrientation=simd_quatf(angle:yaw,axis:SIMD3(0,1,0))
@@ -115,30 +121,23 @@ final class PetView: SCNView {
         if let onTap { onTap() } else { randomAction() }
     }
     func randomAction(){ if animated,let a=slots.randomElement(){onAction?(a)} }
-    private func screenPoint(_ event: NSEvent) -> NSPoint {
-        event.window?.convertPoint(toScreen:event.locationInWindow) ?? NSEvent.mouseLocation
-    }
-    private func beginDrag(_ event:NSEvent, secondary:Bool) {
+    func beginDrag(at point: NSPoint, time: TimeInterval, secondary: Bool) {
         self.secondary=secondary; dragging=false; movedWindow=false
-        pressTime=event.timestamp
-        firstPoint=screenPoint(event);lastPoint=firstPoint
+        pressTime=time
+        firstPoint=point
+        windowOriginAtPress=window?.frame.origin ?? .zero
     }
-    private func drag(_ event:NSEvent) {
-        let point=screenPoint(event)
+    func drag(to point:NSPoint) {
         let dx=point.x-firstPoint.x, dy=point.y-firstPoint.y
         guard dragging || hypot(dx,dy)>3 else {return}
         dragging=true
-        if secondary || preview { orbit(dx:point.x-lastPoint.x) }
-        else if let window {
-            let origin=window.frame.origin
-            window.setFrameOrigin(NSPoint(x:origin.x+point.x-lastPoint.x,y:origin.y+point.y-lastPoint.y))
+        if !secondary, !preview, let window {
             movedWindow=true
+            window.setFrameOrigin(NSPoint(x:windowOriginAtPress.x+dx,y:windowOriginAtPress.y+dy))
         }
-        lastPoint=point
     }
     private func endDrag(_ event:NSEvent) {
-        if dragging && !movedWindow {onCamera?(yaw,zoom)}
-        if movedWindow { onMoved?() }
+        if movedWindow { movedWindow=false;onMoved?() }
         else if !dragging {
             if secondary {
                 if event.timestamp-pressTime < moveHoldDuration { onMenu?(event) }
@@ -146,11 +145,13 @@ final class PetView: SCNView {
         }
         dragging=false
     }
-    override func mouseDown(with event:NSEvent) {beginDrag(event,secondary:event.modifierFlags.contains(.control))}
-    override func mouseDragged(with event:NSEvent) {drag(event)}
+    override func mouseDown(with event:NSEvent) {
+        beginDrag(at:NSEvent.mouseLocation,time:event.timestamp,secondary:event.modifierFlags.contains(.control))
+    }
+    override func mouseDragged(with event:NSEvent) {drag(to:NSEvent.mouseLocation)}
     override func mouseUp(with event:NSEvent) {endDrag(event)}
-    override func rightMouseDown(with event:NSEvent) {beginDrag(event,secondary:true)}
-    override func rightMouseDragged(with event:NSEvent) {drag(event)}
+    override func rightMouseDown(with event:NSEvent) {beginDrag(at:NSEvent.mouseLocation,time:event.timestamp,secondary:true)}
+    override func rightMouseDragged(with event:NSEvent) {drag(to:NSEvent.mouseLocation)}
     override func rightMouseUp(with event:NSEvent) {endDrag(event)}
     func play(_ action:PetAction,at time:Double,repeating:Bool=false) {
         gazeAtActionStart=gaze

@@ -64,11 +64,41 @@ do {
     try check(flight[peak]-max(flight.first!,flight.last!)>0.25 &&
               flight[..<peak].enumerated().allSatisfy { $0.element < flight[$0.offset+1] } &&
               zip(flight.dropFirst(peak),flight.dropFirst(peak+1)).allSatisfy { $0 > $1 },"硬币上抛后一次回落")
-    view.zoom=1.3;view.updateCamera()
-    try check(view.cameraNode.camera!.orthographicScale==PetView.desktopProjectionHeight/2,"桌面放大保留脚底取景")
+    let projection=view.cameraNode.camera!.orthographicScale
+    view.rotateByScroll(horizontal:0,vertical:2,precise:false)
+    let mouseYaw=view.yaw
+    try check(mouseYaw != 0 && view.cameraNode.camera!.orthographicScale == projection,"鼠标滚轮旋转并保持人物大小")
     view.preview=true;view.updateCamera()
-    try check(Double(view.cameraNode.simdPosition.y)-view.cameraNode.camera!.orthographicScale < -0.03,"预览最大缩放仍保留鞋底边距")
+    view.rotateByScroll(horizontal:-16,vertical:2,precise:true)
+    try check(abs(view.yaw) < 0.00001 && view.cameraNode.camera!.orthographicScale == projection,"触控板横滑旋转，忽略较小的纵向分量")
+    view.beginDrag(at:NSPoint(x:20,y:20),time:0,secondary:true)
+    view.drag(to:NSPoint(x:100,y:20))
+    try check(abs(view.yaw) < 0.00001,"按住右键拖动时视角保持固定")
     view.preview=false
+    let dragWindow = NSPanel(contentRect:NSRect(x:100,y:100,width:153,height:167),styleMask:.borderless,backing:.buffered,defer:false)
+    dragWindow.contentView = view
+    let press = NSPoint(x:140,y:164), origin = dragWindow.frame.origin
+    view.beginDrag(at:press,time:0,secondary:false)
+    view.drag(to:NSPoint(x:press.x+1,y:press.y+1))
+    try check(dragWindow.frame.origin == origin,"轻点保持桌宠窗口位置")
+    for i in 1...60 {
+        let dx = CGFloat(i)*4, dy = CGFloat(i)*2
+        view.drag(to:NSPoint(x:press.x+dx,y:press.y+dy))
+        try check(dragWindow.frame.origin == NSPoint(x:origin.x+dx,y:origin.y+dy),"连续拖动保持鼠标抓取点")
+    }
+    dragWindow.setFrameOrigin(origin)
+    view.drag(to:NSPoint(x:press.x+80,y:press.y+48))
+    try check(dragWindow.frame.origin == NSPoint(x:origin.x+80,y:origin.y+48),"窗口重定位后拖动可恢复原抓取点")
+    dragWindow.contentView = nil
+    let uniform = c.root.childNode(withName:"character",recursively:false)?.skinner?.baseGeometry
+    try check(uniform?.elements.count == 2 && uniform?.materials.last?.diffuse.contents as? NSColor == .white,
+              "白色打底与腿部共用同一套蒙皮")
+    let resources = Bundle.main.resourceURL!
+    let skinFaces = try Data(contentsOf:resources.appendingPathComponent("character.tri"))
+    let liningFaces = try Data(contentsOf:resources.appendingPathComponent("character-lining.tri"))
+    let skinVertices = skinFaces.withUnsafeBytes { Set($0.bindMemory(to:UInt32.self)) }
+    let liningVertices = liningFaces.withUnsafeBytes { Set($0.bindMemory(to:UInt32.self)) }
+    try check(!skinVertices.isDisjoint(with:liningVertices),"白色打底的边缘与皮肤共享顶点")
     let model=try ImportedModel(directory:dirs[0])
     view.show(model,profile:.original)
     try check(model.canAnimate,"标准骨架自动映射")
@@ -79,6 +109,17 @@ do {
         let pose=c.sample(a,c.duration(a)*0.5)
         try check(pose.allSatisfy{$0.position.x.isFinite && $0.rotation.real.isFinite},a.title+" 姿态")
     }
+    // Check the steps that used to bring the shoes or the crossed knees together.
+    let bellyDance=PetAction(rawValue:"Belly_Dance")!
+    try c.prepare(bellyDance)
+    for frame in [11.0,409.0,506.0,543.0] {
+        c.apply(c.sample(bellyDance,frame/30))
+        try check(simd_distance(joint("LeftFoot"),joint("RightFoot")) > 0.069,"肚皮舞换步保留双脚间距")
+    }
+    let armDance=PetAction(rawValue:"Arms_Hip_Hop_Dance")!
+    try c.prepare(armDance)
+    c.apply(c.sample(armDance,449.0/30))
+    try check(simd_distance(joint("LeftLeg"),joint("RightLeg")) > 0.063,"摆臂舞交叉步保留双膝间距")
     // Measure the rendered head in model space, including all animated parents.
     c.apply(c.rest)
     let bindForward=c.head.simdWorldOrientation.inverse.act(SIMD3<Float>(0,0,1))
@@ -130,6 +171,12 @@ do {
     let prefs=UserDefaults(suiteName:UUID().uuidString)!
     let db=out.appendingPathComponent(UUID().uuidString)
     let lib=try Library(directory:db,defaults:prefs)
+    try check(lib.desktopSize == 0.25,"首次使用时人物高度为四分之一屏高")
+    lib.setDesktopSize(0.6)
+    try check(lib.desktopSize == DesktopSize.maximum,"设置将人物高度限制为三分之一屏高")
+    let height = DesktopSize.windowHeight(fraction:lib.desktopSize,screenHeight:901,characterHeight:view.standingHeight)
+    try check(height*view.standingHeight/PetView.desktopProjectionHeight <= 901.0/3,"换算为窗口高度后保留原上限")
+    try check(try Library(directory:db,defaults:prefs).desktopSize == DesktopSize.maximum,"滑块大小跨重启保存")
     var legacy=Profile.original
     legacy.slots=["SideSit","Run","Bboy_Hip_Hop_Move","Cocky_Head_Turn","Clap","Catwalk_Idle","Jump","Standing_Thumbs_Up"]
     legacy.reminder=4
@@ -164,12 +211,13 @@ do {
     native.choose(.original)
     try check(native.preview!.player.action==nil && !native.preview!.player.repeating,"切换角色立即恢复待机")
     native.preview!.show(model,profile:.original)
-    native.draft.zoom=1.2
+    native.preview!.rotateByScroll(horizontal:0,vertical:2,precise:false)
+    let previewYaw = native.draft.yaw
     native.draft.pinnedAction="Jump"
     native.applyMapping(["Head":model.mapping["Head"]!])
-    try check(lib.profile("original").zoom==1 && lib.profile("original").pinnedAction==nil,"映射只修改草稿")
+    try check(lib.profile("original").yaw==0 && lib.profile("original").pinnedAction==nil,"映射和旋转只修改草稿")
     var applied=false
-    native.onApply={profile,prepared in applied=profile.zoom==1.2 && prepared===model}
+    native.onApply={profile,prepared in applied=profile.yaw==previewYaw && previewYaw != 0 && prepared===model}
     native.apply()
     try check(applied,"应用时传递预览中的模型和草稿")
     cycle.play(.clap,at:200,repeating:true)

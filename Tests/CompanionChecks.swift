@@ -23,10 +23,10 @@ func checkCompanion(_ library: Library, defaults: UserDefaults) throws {
     try check(schedule.take(now:7300,greetings:false,chat:false,busy:false) == nil,"关闭后不闲聊")
     let restart = CompanionSchedule(now:20,available:true,firstBoot:false)
     try check(restart.welcome == nil,"同一次开机内重启应用不重复欢迎")
-    try check(library.greetings && library.chatter && library.clickReplies && library.readAloud,"旧配置的陪伴默认值")
-    library.greetings = false; library.chatter = false; library.clickReplies = false; library.readAloud = false
+    try check(library.greetings && library.chatter && library.clickReplies,"旧配置的陪伴默认值")
+    library.greetings = false; library.chatter = false; library.clickReplies = false
     let saved = try Library(directory:library.directory,defaults:defaults)
-    try check(!saved.greetings && !saved.chatter && !saved.clickReplies && !saved.readAloud,"四个设置独立持久化")
+    try check(!saved.greetings && !saved.chatter && !saved.clickReplies,"三个设置独立持久化")
     try check(FaceMood(action:.annoyed) == .angry && FaceMood(action:.jump) == .smile,"动作与表情对应")
 }
 
@@ -127,14 +127,14 @@ func checkDialogue(resources: URL, defaults: UserDefaults) throws {
     var observed = [String](), ended = [PetSpeech.Source]()
     voice.progressed = { _,text in observed.append(text) }
     voice.completed = { ended.append($0) }
-    voice.enqueue("啊，咪！",from:.click,audible:false)
+    voice.enqueue("啊，咪！",from:.click)
     let start = ProcessInfo.processInfo.systemUptime+0.01
     for i in 0...120 { voice.tick(at:start+Double(i)/120) }
     try check(observed == ["啊","啊，","啊，咪","啊，咪！"] && ended == [.click] && voice.opening == 0,"静音下完整逐字与收口")
     observed.removeAll()
-    voice.enqueue("不该读完",from:.chat,audible:false)
+    voice.enqueue("不该读完",from:.chat)
     voice.cancel { $0 == .chat }
-    voice.enqueue("喝水",from:.task("t"),audible:false)
+    voice.enqueue("喝水",from:.task("t"))
     for i in 0...120 { voice.tick(at:start+2+Double(i)/120) }
     try check(observed == ["喝","喝水"] && ended.last == .task("t"),"打断旧台词后只呈现待办")
 }
@@ -152,7 +152,10 @@ func checkTapEntry(_ view: PetView) throws {
     view.mouseDown(with:event(.leftMouseDown)); view.mouseUp(with:event(.leftMouseUp))
     view.rightMouseDown(with:event(.rightMouseDown)); view.rightMouseUp(with:event(.rightMouseUp))
     view.mouseDown(with:event(.leftMouseDown,15,.control)); view.mouseUp(with:event(.leftMouseUp,15,.control))
-    view.mouseDown(with:event(.leftMouseDown)); view.mouseDragged(with:event(.leftMouseDragged,45)); view.mouseUp(with:event(.leftMouseUp,45))
+    view.mouseDown(with:event(.leftMouseDown))
+    let press = NSEvent.mouseLocation
+    view.drag(to:NSPoint(x:press.x+30,y:press.y))
+    view.mouseUp(with:event(.leftMouseUp,45))
     try check(taps == 1 && menus == 2 && actions == 0,"仅普通轻点触发桌面台词，拖动和右键各自独立")
     _ = view.accessibilityPerformPress()
     view.randomAction()

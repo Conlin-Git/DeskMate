@@ -23,7 +23,7 @@ final class Reminders:NSObject,UNUserNotificationCenterDelegate {
     }
     deinit {timer?.invalidate();for o in observers{NotificationCenter.default.removeObserver(o);NSWorkspace.shared.notificationCenter.removeObserver(o)}}
     func requestNotifications(_ reply:@escaping (String)->Void) {
-        center.requestAuthorization(options:[.alert,.sound]) {allowed,error in DispatchQueue.main.async {
+        center.requestAuthorization(options:[.alert]) {allowed,error in DispatchQueue.main.async {
             self.refreshPermission();reply(error?.localizedDescription ?? (allowed ? "系统通知已开启":"请在系统设置的「通知」中允许 Misaka 发送通知。"))
         }}
     }
@@ -37,7 +37,7 @@ final class Reminders:NSObject,UNUserNotificationCenterDelegate {
         center.removePendingNotificationRequests(withIdentifiers:[t.id])
         if deleted || t.done || t.delivered {center.removeDeliveredNotifications(withIdentifiers:[t.id])}
         guard notificationsEnabled,!deleted,!t.done,!t.delivered,let due=t.due,due>Date() else{return}
-        let content=UNMutableNotificationContent();content.title="Misaka · 待办提醒";content.body=t.title;content.sound = .default
+        let content=UNMutableNotificationContent();content.title="Misaka · 待办提醒";content.body=t.title
         let trigger=UNTimeIntervalNotificationTrigger(timeInterval:max(1,due.timeIntervalSinceNow),repeats:false)
         center.add(UNNotificationRequest(identifier:t.id,content:content,trigger:trigger)){error in
             if let error {DispatchQueue.main.async {self.library.error=error.localizedDescription}}
