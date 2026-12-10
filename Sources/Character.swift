@@ -60,7 +60,7 @@ struct PetError: LocalizedError { let errorDescription: String?; init(_ s: Strin
 struct Transform {
     var position, scale: SIMD3<Float>
     var rotation: simd_quatf
-    init(_ a: [Float], _ i: Int = 0) {
+    init<C:RandomAccessCollection>(_ a:C, _ i:Int = 0) where C.Element == Float, C.Index == Int {
         position = SIMD3(a[i],a[i+1],a[i+2])
         rotation = simd_normalize(simd_quatf(ix:a[i+3],iy:a[i+4],iz:a[i+5],r:a[i+6]))
         scale = SIMD3(a[i+7],a[i+8],a[i+9])
@@ -324,19 +324,21 @@ final class Character {
             root.addChildNode(node)
         }
     }
-    private var loadedAction: PetAction?
-    private var loadedFrames: [Transform] = []
+    private var loadedClip: (action:PetAction, data:Data, frames:Int)?
     func prepare(_ action:PetAction) throws {
-        if clips[action] != nil || loadedAction == action { return }
+        if clips[action] != nil || loadedClip?.action == action { return }
         let directory = PetAction.danceTitles[action.rawValue] == nil ? "Motions" : "Dances"
         guard let url=Bundle.main.url(forResource:action.rawValue,withExtension:"clip",subdirectory:directory) else {throw PetError("缺少动作 "+action.title)}
         let data=try Data(contentsOf:url,options:.mappedIfSafe)
-        guard data.count >= bones.count*80, data.count % (bones.count*40) == 0 else {throw PetError("动作文件损坏")}
-        let values=data.withUnsafeBytes { Array($0.bindMemory(to:Float.self)) }
-        loadedFrames=stride(from:0,to:values.count,by:10).map {Transform(values,$0)}
-        loadedAction=action
+        let bytesPerFrame=bones.count*10*MemoryLayout<Float>.stride
+        guard data.count >= bytesPerFrame*2, data.count % bytesPerFrame == 0 else {throw PetError("动作文件损坏")}
+        loadedClip=(action,data,data.count/bytesPerFrame)
     }
-    func duration(_ a: PetAction) -> Double { Double((clips[a]?.frames ?? (loadedFrames.count/bones.count))-1)/30 }
+    func duration(_ a:PetAction) -> Double {
+        if let clip=clips[a] {return Double(clip.frames-1)/30}
+        guard let loadedClip,loadedClip.action==a else {return 0}
+        return Double(loadedClip.frames-1)/30
+    }
     func sample(_ a:PetAction,_ time:Double)->[Transform] {
         var result=rest
         sample(a,time,into:&result)
@@ -346,10 +348,17 @@ final class Character {
         var lift:Float=0
         defer {actionGaze.fit(a,pose:&out,lift:lift)}
         guard let clip=clips[a] else {
-            guard loadedAction == a else {out=rest;return}
-            let count=bones.count, frame=min(Double(loadedFrames.count/count-1),max(0,time*30))
-            let i=Int(frame), j=min(i+1,loadedFrames.count/count-1)
-            for b in out.indices {out[b]=loadedFrames[i*count+b].blended(loadedFrames[j*count+b],Float(frame-Double(i)))}
+            guard let loadedClip,loadedClip.action==a else {out=rest;return}
+            let frame=min(Double(loadedClip.frames-1),max(0,time*30))
+            let i=Int(frame), j=min(i+1,loadedClip.frames-1)
+            let stride=bones.count*10, phase=Float(frame-Double(i))
+            // Extra clips stay mapped. Playback only decodes the two adjacent poses.
+            loadedClip.data.withUnsafeBytes { bytes in
+                let values=bytes.bindMemory(to:Float.self)
+                for b in out.indices {
+                    out[b]=Transform(values,i*stride+b*10).blended(Transform(values,j*stride+b*10),phase)
+                }
+            }
             return
         }
         let f=min(Double(clip.frames-1),max(0,time*30))

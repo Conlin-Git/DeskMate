@@ -2,6 +2,7 @@
 import SceneKit
 import Metal
 import SwiftUI
+import Combine
 
 func check(_ ok:Bool,_ text:String)throws {if !ok {throw PetError("验证失败 · "+text)}}
 func capture(_ view:PetView,_ file:URL)throws {
@@ -313,7 +314,11 @@ do {
     native.choose(.original)
     try check(native.preview!.player.action==nil && !native.preview!.player.repeating,"切换角色立即恢复待机")
     native.preview!.show(model,profile:.original)
+    var rotationUpdates=0
+    let rotationObserver=native.objectWillChange.sink {rotationUpdates+=1}
     native.preview!.rotateByScroll(horizontal:0,vertical:2,precise:false)
+    rotationObserver.cancel()
+    try check(rotationUpdates==0,"预览旋转无需刷新设置列表")
     let previewYaw = native.draft.yaw
     native.draft.pinnedAction="Jump"
     native.applyMapping(["Head":model.mapping["Head"]!])

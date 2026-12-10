@@ -162,7 +162,9 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         }
         view.tick(now)
         if wasDancing && !view.player.isDancing {nextAutoAction=now+15}
-        if settings?.isVisible == true,studio?.tab == 0 {studio?.preview?.tick(now)}
+        if let settings, settings.occlusionState.contains(.visible), studio?.tab == 0 {
+            studio?.preview?.tick(now)
+        }
         if bubbleSize != nil {placeBubble()}
         if previous != view.player.action {
             item.button?.toolTip=view.player.action.map { "Misaka · "+$0.title } ?? "Misaka"
@@ -192,14 +194,13 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     }
     private func makePetMenu()->NSMenu {
         let menu=NSMenu()
-        addDanceMenuItem(to:menu)
+        menu.delegate=self
+        addPlaybackItems(to:menu)
+        menu.addItem(.separator())
         addMenuItem("恢复正面视角",action:#selector(resetCamera),to:menu)
         return menu
     }
-    private func makeStatusMenu()->NSMenu {
-        let menu=NSMenu();menu.delegate=self
-        let title=menu.addItem(withTitle:"Misaka",action:nil,keyEquivalent:"");title.tag=77
-        menu.addItem(.separator())
+    private func addPlaybackItems(to menu:NSMenu) {
         let auto=menu.addItem(withTitle:"自动 · 待机与随机动作",action:#selector(resumeAutomatic),keyEquivalent:"")
         auto.target=self;auto.tag=78
         addDanceMenuItem(to:menu)
@@ -208,6 +209,12 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             let row=menu.addItem(withTitle:a.title,action:#selector(choose(_:)),keyEquivalent:"")
             row.target=self;row.representedObject=a.rawValue
         }
+    }
+    private func makeStatusMenu()->NSMenu {
+        let menu=NSMenu();menu.delegate=self
+        let title=menu.addItem(withTitle:"Misaka",action:nil,keyEquivalent:"");title.tag=77
+        menu.addItem(.separator())
+        addPlaybackItems(to:menu)
         menu.addItem(.separator())
         addMenuItem("角色与动作…",action:#selector(openStudio),to:menu)
         addMenuItem("待办提醒…",action:#selector(openTasks),to:menu)

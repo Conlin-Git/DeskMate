@@ -21,7 +21,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='内置 144 个去重后的舞蹈动作和舞姿。菜单栏及桌宠右键的「随机跳舞」可播放固定编排的整套舞蹈。动作设置支持搜索。待办支持快速添加和折叠已完成事项，关于页面集中显示版本、项目链接与更新入口。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='人物右键补上自动播放、开始或停止跳舞和已配置的固定动作。角色与动作界面按需加载动作列表，预览旋转只更新视角。动作选择器采用固定高度，支持搜索、回车选中和列表内滚动。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})

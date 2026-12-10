@@ -9,20 +9,33 @@ final class Studio:ObservableObject {
     @Published private(set) var preview:PetView?
     @Published private(set) var loading=false
     private var selection=UUID()
-    @Published var draft:Profile
+    @Published private var profile:Profile
+    private var previewYaw:Float
+    var draft:Profile {
+        get {
+            var result=profile
+            result.yaw=previewYaw
+            return result
+        }
+        set {
+            previewYaw=newValue.yaw
+            profile=newValue
+        }
+    }
     @Published var action="Waving"
     @Published var tab:Int {didSet {if tab==0 {openPreview()}}}
     var onApply:((Profile,ImportedModel?)->Void)?
     init(library:Library,character:Character,tab:Int) {
         self.library=library;self.character=character;self.tab=tab
-        draft=library.profile(library.active)
+        let active=library.profile(library.active)
+        profile=active;previewYaw=active.yaw
         if tab==0 {openPreview()}
     }
     private func openPreview() {
         guard preview==nil else {return}
         let view=PetView(character:Character(sharing:character))
         view.preview=true
-        view.onCamera={ [weak self] yaw in self?.draft.yaw=yaw }
+        view.onCamera={ [weak self] yaw in self?.previewYaw=yaw }
         view.onAction={ [weak self] a in self?.play(a.rawValue) }
         preview=view
         choose(draft)
@@ -53,7 +66,8 @@ final class Studio:ObservableObject {
     }
     func play(_ id:String) {
         guard !loading,let preview,preview.animated,let a=PetAction(rawValue:id) else{return}
-        action=id;preview.play(a,at:ProcessInfo.processInfo.systemUptime)
+        if action != id {action=id}
+        preview.play(a,at:ProcessInfo.processInfo.systemUptime)
     }
     func importModel(){
         let picker=NSOpenPanel();picker.allowedContentTypes=[UTType(filenameExtension:"fbx") ?? .data]
@@ -87,7 +101,6 @@ struct SettingsView:View {
     @ObservedObject var library:Library
     let notify:()->Void,update:()->Void
     @State private var showMap=false
-    @State private var actionSearch=""
     @State private var login=SMAppService.mainApp.status
     var body:some View {
         TabView(selection:$studio.tab){
@@ -107,19 +120,20 @@ struct SettingsView:View {
                         Divider()
                         VStack(alignment:.leading,spacing:10){
                             Text("动作预览").font(.headline)
-                            if !PetAction.danceTitles.isEmpty {
-                                TextField("搜索动作",text:$actionSearch).textFieldStyle(.roundedBorder)
+                            HStack {
+                                ActionPicker(selection:$studio.action,label:"预览动作")
+                                Button("播放"){studio.play(studio.action)}
                             }
-                            HStack {actionPicker($studio.action);Button("播放"){studio.play(studio.action)}}.disabled(!preview.animated)
+                            .disabled(!preview.animated)
                             Divider()
                             Text("桌面动作（最多 \(Profile.slotCount) 个）").font(.headline)
                             ScrollView {
-                                VStack(spacing:8) {
+                                LazyVStack(spacing:8) {
                                     ForEach(studio.draft.slots.indices,id:\.self){ i in
                                         let empty=studio.draft.slots[i].isEmpty
                                         HStack {
                                             Text("\(i+1)").monospacedDigit().foregroundStyle(.secondary).frame(width:20,alignment:.trailing)
-                                            actionPicker($studio.draft.slots[i], allowsEmpty:true)
+                                            ActionPicker(selection:$studio.draft.slots[i],label:"动作槽 \(i+1)",emptyTitle:"未设置")
                                             Button {studio.play(studio.draft.slots[i])} label:{Image(systemName:"play.fill")}
                                                 .disabled(empty || !preview.animated)
                                             Button {studio.draft.reminder=i} label:{Image(systemName:studio.draft.reminder==i && !empty ? "bell.fill":"bell")}
@@ -128,9 +142,10 @@ struct SettingsView:View {
                                     }
                                 }.padding(.trailing,4)
                             }
-                            Picker("桌面播放",selection:$studio.draft.pinnedAction){
-                                Text("自动 · 每 15 秒随机").tag(nil as String?)
-                                ForEach(actions(keeping:studio.draft.pinnedAction),id:\.rawValue){Text("固定 · "+$0.title).tag(Optional($0.rawValue))}
+                            HStack {
+                                Text("桌面播放")
+                                ActionPicker(selection:Binding(get:{studio.draft.pinnedAction ?? ""},set:{studio.draft.pinnedAction=$0.isEmpty ? nil:$0}),
+                                             label:"桌面播放",emptyTitle:"自动 · 每 15 秒随机",prefix:"固定 · ")
                             }.disabled(!preview.animated)
                             Button("放到桌面"){studio.apply()}.buttonStyle(.borderedProminent)
                         }.frame(width:248)
@@ -168,20 +183,85 @@ struct SettingsView:View {
         .alert("Misaka",isPresented:Binding(get:{!library.error.isEmpty},set:{if !$0{library.error=""}})){Button("好"){library.error=""}} message:{Text(library.error)}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in login=SMAppService.mainApp.status}
     }
-    private func actionPicker(_ selected:Binding<String>, allowsEmpty:Bool=false)->some View {
-        Picker("",selection:selected){
-            if allowsEmpty {Text("未设置").tag("")}
-            ForEach(actions(keeping:selected.wrappedValue),id:\.rawValue){Text($0.title).tag($0.rawValue)}
-        }.labelsHidden()
+}
+
+private struct ActionPicker:View {
+    @Binding var selection:String
+    let label:String
+    var emptyTitle:String?
+    var prefix=""
+    @State private var isPresented=false
+
+    var body:some View {
+        let title=PetAction(rawValue:selection).map {prefix+$0.title} ?? emptyTitle ?? "选择动作"
+        Button {isPresented=true} label: {
+            HStack {
+                Text(title).lineLimit(1)
+                Spacer(minLength:4)
+                Image(systemName:"chevron.down").imageScale(.small).foregroundStyle(.secondary)
+            }.frame(maxWidth:.infinity)
+        }.buttonStyle(.bordered)
+            .accessibilityLabel(label)
+            .accessibilityValue(title)
+            .popover(isPresented:$isPresented,arrowEdge:.bottom) {
+                ActionChoices(selection:selection,emptyTitle:emptyTitle,prefix:prefix) {key in
+                    if selection != key {selection=key}
+                    isPresented=false
+                }
+            }
     }
-    private func actions(keeping selected:String?) -> [PetAction] {
-        let query=actionSearch.trimmingCharacters(in:.whitespacesAndNewlines)
+}
+
+private struct ActionChoices:View {
+    let selection:String
+    let emptyTitle:String?
+    let prefix:String
+    let choose:(String)->Void
+    @State private var search=""
+    @FocusState private var searching:Bool
+
+    var body:some View {
+        let query=search.trimmingCharacters(in:.whitespacesAndNewlines)
         let normalized=query.replacingOccurrences(of:"_",with:" ")
-        guard !query.isEmpty else { return PetAction.allCases }
-        return PetAction.allCases.filter { action in
-            action.rawValue == selected || action.title.localizedCaseInsensitiveContains(query) ||
+        let actions=query.isEmpty ? PetAction.allCases : PetAction.allCases.filter { action in
+            action.title.localizedCaseInsensitiveContains(query) ||
             action.rawValue.replacingOccurrences(of:"_",with:" ").localizedCaseInsensitiveContains(normalized)
         }
+        let empty=emptyTitle.flatMap { query.isEmpty || $0.localizedCaseInsensitiveContains(query) ? $0:nil }
+        VStack(spacing:8) {
+            TextField("搜索动作",text:$search)
+                .textFieldStyle(.roundedBorder)
+                .focused($searching)
+                .onSubmit {
+                    if query.isEmpty {choose(selection)}
+                    else if let action=actions.first {choose(action.rawValue)}
+                    else if empty != nil {choose("")}
+                }
+            Divider()
+            if actions.isEmpty && empty==nil {
+                Text("没有匹配的动作").foregroundStyle(.secondary)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing:0) {
+                        if let empty {row(empty,key:"")}
+                        ForEach(actions,id:\.rawValue) {action in row(prefix+action.title,key:action.rawValue)}
+                    }
+                }.id(query)
+            }
+        }.padding(10).frame(width:300,height:304)
+            .onAppear {searching=true}
+    }
+
+    private func row(_ title:String,key:String)->some View {
+        Button {choose(key)} label: {
+            HStack {
+                Text(title).lineLimit(2)
+                Spacer(minLength:4)
+                if key==selection {Image(systemName:"checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true)}
+            }.padding(.horizontal,6).frame(minHeight:26).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(title)
+            .accessibilityAddTraits(key==selection ? .isSelected:[])
     }
 }
 private struct AboutView:View {
