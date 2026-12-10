@@ -24,11 +24,22 @@ do {
     let crown=c.bones.first{$0.name=="mixamorig:HeadTop_End"}!
     let fraction=pelvis.simdWorldPosition.y/crown.simdWorldPosition.y
     try check(abs(fraction-0.618)<0.001,"站姿髋线位于全身高度的黄金分割点")
-    c.apply(c.sample(.peace,c.duration(.peace)*0.5))
     func joint(_ name:String)->SIMD3<Float> {c.bones.first{$0.name=="mixamorig:"+name}!.simdWorldPosition}
-    let right=joint("RightFoot"),left=joint("LeftFoot")
-    try check(right.x>left.x && right.z>left.z && right.y<left.y,"比耶时右脚交叉在前、后脚抬起")
-    try check(joint("RightHand").x<joint("RightForeArm").x && joint("RightHand").y>joint("RightForeArm").y,"右手朝外抬起比耶")
+    // A fixed peace pose holds through the clip boundary. Both camera axes
+    // matter: the back ankle sits behind the support leg, rather than beside it.
+    for phase in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        c.apply(c.sample(.peace,c.duration(.peace)*phase))
+        let right=joint("RightFoot"), left=joint("LeftFoot")
+        try check(abs(right.x-left.x)<0.06 && right.z-left.z>0.12 && left.y>right.y,"比耶时右脚承重、左脚在后")
+        let wrist=joint("LeftHand"), elbow=joint("LeftForeArm")
+        try check(wrist.x>joint("Spine1").x+0.06 && wrist.x<elbow.x && wrist.y<elbow.y,"左腕贴腰侧、肘部朝外")
+        let fingers=joint("LeftHandMiddle4")
+        try check(fingers.y<wrist.y && fingers.z<wrist.z,"叉腰手指自然向下向后")
+        let v=joint("RightHand")
+        try check(v.x<joint("RightForeArm").x && v.y>joint("RightForeArm").y,"全程抬右手比耶")
+        let index=joint("RightHandIndex4"), middle=joint("RightHandMiddle4")
+        try check(simd_distance(index,middle)>0.02 && min(index.y,middle.y)>joint("RightHandRing4").y,"比耶两指分开，其余手指收拢")
+    }
     view.zoom=1.3;view.updateCamera()
     try check(view.cameraNode.camera!.orthographicScale==PetView.desktopProjectionHeight/2,"桌面放大保留脚底取景")
     view.preview=true;view.updateCamera()

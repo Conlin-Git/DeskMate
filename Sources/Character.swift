@@ -434,7 +434,7 @@ final class Player {
         let riseFirst = action == .sit && next != .sit && time-start < enter+length+leave*0.6
         let reseat=action == .sit && next == .sit
         action=next; start=time
-        enter = next == .sit && !reseat ? 1.12 : (riseFirst ? 1.08 : 0.34)
+        enter = next == .sit && !reseat ? 1.12 : (riseFirst ? 1.08 : (next == .peace ? 0.65 : 0.34))
         length=character.duration(next)
         let aligned=zip(first,last).allSatisfy { $0.matchesLoopEndpoint($1) }
         loopBlendDuration=aligned ? 0:min(0.3,length*0.2)

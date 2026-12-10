@@ -98,13 +98,97 @@ let supports=["LeftFoot","RightFoot","LeftToeBase","RightToeBase","LeftToe_End",
 var chain=Set(supports)
 for i in supports {var p=joints[i].parent;while p>=0 {chain.insert(p);p=joints[p].parent}}
 let legs=chain.sorted()
-let z=SIMD3<Float>(0,0,1),y=SIMD3<Float>(0,1,0)
-let corrections=[joint("RightArm"):simd_quatf(angle:0.27,axis:z),
-                 joint("RightForeArm"):simd_quatf(angle:0.66,axis:z),
-                 joint("RightHand"):simd_quatf(angle:0.24,axis:z),
-                 joint("LeftArm"):simd_quatf(angle:0.1,axis:z),
-                 joint("LeftForeArm"):simd_quatf(angle:0.46,axis:y)*simd_quatf(angle:-0.23,axis:z),
-                 joint("RightUpLeg"):simd_quatf(angle:0.075,axis:z)]
+// Author the held pose on the fitted skeleton. Directions are in character
+// space (+X is her left, +Z is forward), measured from the crossed-stance FBX.
+func bakePeace(_ values: inout [Float], _ clip: Clip) {
+    let stride = count * 10
+    let middle = clip.offset + (clip.frames / 2) * stride
+    var pose = Array(values[middle..<middle+stride])
+    var world = Array(repeating: matrix_identity_float4x4, count: count)
+    func worldPoint(_ role: String) -> SIMD3<Float> {
+        let p = world[joint(role)][3]
+        return SIMD3(p.x, p.y, p.z)
+    }
+    func updateWorld() {
+        for i in joints.indices {
+            let local = trs(pose, i * 10), parent = joints[i].parent
+            world[i] = parent < 0 ? local : world[parent] * local
+        }
+    }
+    func orientation(_ m: simd_float4x4) -> simd_quatf {
+        // The Mixamo root carries a centimetre-to-metre scale.
+        func axis(_ column: SIMD4<Float>) -> SIMD3<Float> {
+            simd_normalize(SIMD3(column.x, column.y, column.z))
+        }
+        return simd_quatf(simd_float3x3(columns: (axis(m[0]), axis(m[1]), axis(m[2]))))
+    }
+    func turn(_ i: Int, _ rotation: simd_quatf) {
+        let parent = joints[i].parent
+        let parentRotation = parent < 0 ? simd_quatf(real: 1, imag: .zero) : orientation(world[parent])
+        let local = simd_normalize(parentRotation.inverse * rotation * orientation(world[i])).vector
+        for c in 0..<4 { pose[i*10+3+c] = local[c] }
+        updateWorld()
+    }
+    func aim(_ role: String, _ child: String, _ direction: SIMD3<Float>) {
+        let from = simd_normalize(worldPoint(child) - worldPoint(role))
+        turn(joint(role), simd_quatf(from: from, to: simd_normalize(direction)))
+    }
+    func palm(_ side: String, along: SIMD3<Float>, across: SIMD3<Float>) {
+        let hand = side + "Hand", axis = simd_normalize(along)
+        aim(hand, hand + "Middle1", axis)
+        let width = worldPoint(hand + "Index1") - worldPoint(hand + "Pinky1")
+        let a = simd_normalize(width - axis * simd_dot(width, axis))
+        let b = simd_normalize(across - axis * simd_dot(across, axis))
+        turn(joint(hand), simd_quatf(angle: atan2(simd_dot(axis, simd_cross(a,b)), simd_dot(a,b)), axis: axis))
+    }
+
+    updateWorld()
+    aim("RightArm", "RightForeArm", [-0.052,-0.141,0.012])
+    aim("RightForeArm", "RightHand", [-0.074,0.088,0.012])
+    palm("Right", along: [-0.70,0.68,0.18], across: [0.70,0.70,0.08])
+    aim("RightHandIndex1", "RightHandIndex2", [-0.41,0.90,0.12])
+    aim("RightHandMiddle1", "RightHandMiddle2", [-0.73,0.67,0.09])
+    aim("LeftArm", "LeftForeArm", [0.100,-0.100,-0.024])
+    aim("LeftForeArm", "LeftHand", [-0.081,-0.072,0.047])
+    palm("Left", along: [-0.10,-0.96,-0.26], across: [-0.32,-0.30,0.88])
+    for finger in ["Index", "Middle", "Ring", "Pinky"] {
+        let name = "LeftHand" + finger
+        aim(name+"1", name+"2", [-0.28,-0.83,-0.48])
+        aim(name+"2", name+"3", [-0.75,-0.18,-0.64])
+        aim(name+"3", name+"4", [-0.72,0.49,-0.50])
+    }
+
+    // The supporting knee stays under the hip. The rear knee is beside it
+    // in front view, with the bent calf and raised heel visible in profile.
+    aim("RightUpLeg", "RightLeg", [0.028,-0.30,0.025])
+    aim("RightLeg", "RightFoot", [0.035,-0.32,0.037])
+    aim("LeftUpLeg", "LeftLeg", [-0.013,-0.30,0.008])
+    aim("LeftLeg", "LeftFoot", [-0.037,-0.29,-0.14])
+    for side in ["Right", "Left"] {
+        let foot = joint(side+"Foot")
+        let pitch: Float = side == "Left" ? 0.58 : 0
+        let footRotation = simd_quatf(angle: pitch, axis: SIMD3(1,0,0)) * orientation(newBind[foot])
+        turn(foot, footRotation * orientation(world[foot]).inverse)
+        let toe = joint(side+"ToeBase")
+        let toeRotation = orientation(newBind[toe])
+        turn(toe, toeRotation * orientation(world[toe]).inverse)
+    }
+    let restToe = newBind[joint("RightToeBase")][3].y
+    pose[hips*10+1] += restToe - worldPoint("RightToeBase").y
+
+    // Player handles entering and leaving. Pinning loops breathing only,
+    // so neither hand drops and neither foot takes the step a second time.
+    let chest = joint("Spine2") * 10 + 3
+    let resting = simd_quatf(vector: SIMD4(pose[chest],pose[chest+1],pose[chest+2],pose[chest+3]))
+    for frame in 0..<clip.frames {
+        let offset = clip.offset + frame * stride
+        values.replaceSubrange(offset..<offset+stride, with: pose)
+        let phase = 2 * Float.pi * Float(frame) / Float(clip.frames-1)
+        let breath = simd_quatf(angle: 0.008 * sin(phase), axis: SIMD3(1,0,0))
+        let rotation = (resting * breath).vector
+        for c in 0..<4 { values[offset+chest+c] = rotation[c] }
+    }
+}
 func bake(_ values:inout [Float],_ clip:Clip) {
     var oldWorld=Array(repeating:matrix_identity_float4x4,count:count),newWorld=oldWorld
     var clearance=[Float]()
@@ -118,21 +202,6 @@ func bake(_ values:inout [Float],_ clip:Clip) {
         for i in evaluated {
             let p=joints[i].parent, local=trs(values,base+i*10)
             oldWorld[i]=p<0 ? local:oldWorld[p]*local
-        }
-        if clip.name=="CrossPeace" {
-            let identity=simd_quatf(real:1,imag:.zero)
-            var original=Array(repeating:identity,count:count), revised=original
-            for i in joints.indices {
-                let k=base+i*10+3,parent=joints[i].parent
-                let q=simd_quatf(ix:values[k],iy:values[k+1],iz:values[k+2],r:values[k+3])
-                let parentQ=parent<0 ? identity:revised[parent]
-                original[i]=(parent<0 ? identity:original[parent])*q
-                if let turn=corrections[i] {
-                    revised[i]=turn*original[i]
-                    let r=simd_normalize(parentQ.inverse*revised[i]).vector
-                    for j in 0..<4 {values[k+j]=r[j]}
-                } else {revised[i]=parentQ*q}
-            }
         }
         for i in joints.indices {
             let k=base+i*10
@@ -165,6 +234,7 @@ func bake(_ values:inout [Float],_ clip:Clip) {
             values[base+seat*10+8] *= 1+(extra+lift)/(0.28*scale)
         }
     }
+    if clip.name == "CrossPeace" { bakePeace(&values, clip) }
     if let low=clearance.min(),let high=clearance.max(),high>low,
        let index=rig.clips.firstIndex(where:{$0.name==clip.name}) {
         rig.clips[index].lift=clearance.map{($0-low)/(high-low)}
