@@ -14,6 +14,10 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private var panel:PetPanel!, view:PetView!, item:NSStatusItem!, timer:Timer?
     private var queuedURL:URL?
     private var stopClock: (() -> Void)?
+    private var setClockRate: ((Float) -> Void)?
+    private var clockRate: Float = 30
+    private var lastMouse = NSPoint.zero
+    private var mouseMovedAt = 0.0
     private var nextAutoAction = 0.0
     private var lastAction: PetAction?
     private var resizeAfterDrag = false
@@ -101,9 +105,15 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
                 link.preferredFrameRateRange=CAFrameRateRange(minimum:15,maximum:30,preferred:30)
                 link.add(to:.main,forMode:.common)
                 stopClock={link.invalidate()}
+                setClockRate={ fps in link.preferredFrameRateRange=CAFrameRateRange(minimum:min(fps,15),maximum:fps,preferred:fps) }
             } else {
-                let clock=Timer(timeInterval:1.0/30,repeats:true){ [weak self] _ in self?.displayFrame() }
-                RunLoop.main.add(clock,forMode:.common);timer=clock
+                setClockRate={ [weak self] fps in
+                    guard let self else { return }
+                    self.timer?.invalidate()
+                    let clock=Timer(timeInterval:1.0/Double(fps),repeats:true){ [weak self] _ in self?.displayFrame() }
+                    RunLoop.main.add(clock,forMode:.common);self.timer=clock
+                }
+                setClockRate?(30)
             }
             taskSubscription=library.$tasks.sink { [weak self] tasks in
                 guard let self, !self.shownTasks.isEmpty else {return}
@@ -156,12 +166,14 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             view.mouthOpening = speech.opening
             view.conversationMood = speakingMood
         }
-        view.tick(now)
+        // Nothing on screen to draw: keep the schedule running, skip the rig and the renderer.
+        let petVisible = session.available && panel.occlusionState.contains(.visible)
+        if petVisible { view.tick(now) }
         if wasDancing && !view.player.isDancing {nextAutoAction=now+15}
-        if let settings, settings.occlusionState.contains(.visible), studio?.tab == 0 {
-            studio?.preview?.tick(now)
-        }
+        let previewing = settings?.occlusionState.contains(.visible) == true && studio?.tab == 0
+        if previewing { studio?.preview?.tick(now) }
         if bubbleSize != nil {placeBubble()}
+        adaptFrameRate(now:now,petVisible:petVisible,previewing:previewing)
         if previous != view.player.action {
             item.button?.toolTip=view.player.action.map { "Misaka · "+$0.title } ?? "Misaka"
         }
@@ -171,6 +183,17 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             if let action=(alternatives.isEmpty ? view.slots:alternatives).randomElement() {play(action)}
         }
 
+    }
+    /// 30 fps while something moves, 15 fps for the idle breath, 5 fps when nothing is visible.
+    private func adaptFrameRate(now:Double,petVisible:Bool,previewing:Bool) {
+        let mouse=NSEvent.mouseLocation
+        if mouse != lastMouse { lastMouse=mouse; mouseMovedAt=now }
+        let busy = view.player.action != nil || previewing || speech.opening > 0 || pendingLine != nil
+            || bubble?.isVisible == true || now-mouseMovedAt < 0.6
+        let rate: Float = !petVisible && !previewing ? 5 : (busy ? 30 : 15)
+        guard rate != clockRate else { return }
+        clockRate=rate
+        setClockRate?(rate)
     }
     private func play(_ action:PetAction, repeating:Bool=false) {
         guard view.animated, repeating || (!view.player.repeating && !view.player.isDancing) else{return}
@@ -194,17 +217,22 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         addPlaybackItems(to:menu)
         menu.addItem(.separator())
         addMenuItem("恢复正面视角",action:#selector(resetCamera),to:menu)
+        addMenuItem("设置…",action:#selector(openStudio),to:menu)
         return menu
     }
     private func addPlaybackItems(to menu:NSMenu) {
-        let auto=menu.addItem(withTitle:"自动 · 待机与随机动作",action:#selector(resumeAutomatic),keyEquivalent:"")
+        let auto=menu.addItem(withTitle:"自动播放",action:#selector(resumeAutomatic),keyEquivalent:"")
         auto.target=self;auto.tag=78
         addDanceMenuItem(to:menu)
+        // The rotation can hold fifteen actions; keep them in one submenu.
+        let pinned=NSMenu(title:"固定播放");pinned.delegate=self
         var seen=Set<PetAction>()
         for a in view.slots where seen.insert(a).inserted {
-            let row=menu.addItem(withTitle:a.title,action:#selector(choose(_:)),keyEquivalent:"")
+            let row=pinned.addItem(withTitle:a.title,action:#selector(choose(_:)),keyEquivalent:"")
             row.target=self;row.representedObject=a.rawValue
         }
+        if pinned.items.isEmpty {pinned.addItem(withTitle:"桌面轮播为空",action:nil,keyEquivalent:"").isEnabled=false}
+        menu.addItem(withTitle:"固定播放",action:nil,keyEquivalent:"").submenu=pinned
     }
     private func makeStatusMenu()->NSMenu {
         let menu=NSMenu();menu.delegate=self
@@ -212,17 +240,10 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         menu.addItem(.separator())
         addPlaybackItems(to:menu)
         menu.addItem(.separator())
-        addMenuItem("角色与动作…",action:#selector(openStudio),to:menu)
-        addMenuItem("待办提醒…",action:#selector(openTasks),to:menu)
-        addMenuItem("通用设置…",action:#selector(openGeneral),to:menu)
-        menu.addItem(.separator())
-        addMenuItem("检查更新…",action:#selector(checkUpdates),to:menu)
-        addMenuItem("关于 Misaka",action:#selector(showAbout),to:menu)
-        menu.addItem(.separator())
-        let random=menu.addItem(withTitle:"随机动作",action:#selector(shuffle),keyEquivalent:"");random.target=self;random.tag=79
+        let settings=menu.addItem(withTitle:"设置…",action:#selector(openStudio),keyEquivalent:",");settings.target=self
         addMenuItem("移回屏幕右下角",action:#selector(moveHome),to:menu)
         menu.addItem(.separator())
-        let quit=menu.addItem(withTitle:"退出桌宠",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q");quit.target=NSApp
+        let quit=menu.addItem(withTitle:"退出 Misaka",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q");quit.target=NSApp
         return menu
     }
     func menuNeedsUpdate(_ menu:NSMenu) {
@@ -272,7 +293,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             item.title=view.player.isDancing ? "停止跳舞" : "随机跳舞"
             return view.animated
         }
-        if item.tag==79 {return view.animated && !view.slots.isEmpty && !view.player.repeating && !view.player.isDancing}
         if item.action == #selector(choose(_:)) {return view.animated}
         return true
     }
@@ -311,8 +331,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         settings=nil;studio=nil;window.contentView=nil
     }
     @objc private func openStudio(){openSettings(0)}
-    @objc private func openTasks(){openSettings(1)}
-    @objc private func openGeneral(){openSettings(2)}
     @objc private func showAbout(){openSettings(3)}
     func feedURLString(for updater:SPUUpdater)->String? {configuredFeed}
     private var configuredFeed:String? {
@@ -543,7 +561,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             speech.enqueue(pending.line.spoken,from:pending.source,key:pending.line.id)
         }
     }
-    @objc private func shuffle(){view.randomAction()}
     @objc private func resetCamera(){view.resetView()}
     @objc private func moveHome(){placeWindow(restore:false);savePosition()}
     func windowDidChangeScreen(_ notification:Notification) {

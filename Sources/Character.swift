@@ -17,6 +17,24 @@ struct PetAction: RawRepresentable, Hashable {
               let data = try? Data(contentsOf:url) else { return [:] }
         return (try? JSONDecoder().decode([String:String].self,from:data)) ?? [:]
     }()
+    struct Category: Identifiable, Hashable { let id: String; let title: String }
+    private struct Catalog: Decodable {
+        struct Entry: Decodable { let title: String; let category: String }
+        let categories: [[String:String]]
+        let actions: [String:Entry]
+    }
+    // Chinese titles and categories for every bundled action.
+    private static let catalog: Catalog? = {
+        guard let url = Bundle.main.url(forResource:"action-catalog",withExtension:"json"),
+              let data = try? Data(contentsOf:url) else { return nil }
+        return try? JSONDecoder().decode(Catalog.self,from:data)
+    }()
+    static let otherDances = Category(id:"otherDance",title:"其他舞蹈")
+    static let others = Category(id:"other",title:"其他")
+    static let categories: [Category] = {
+        let listed = (catalog?.categories ?? []).compactMap { c in c["id"].flatMap { id in c["title"].map { Category(id:id,title:$0) } } }
+        return listed + [otherDances,others]
+    }()
     static let titles: [String:String] = {
         var titles = ["CoinToss":"抛硬币","CoinFlick":"发射硬币","Run":"跑步","SideSit":"侧坐",
                       "CrossPeace":"交叉步比耶","Jump":"开心跳","Clap":"鼓掌","HairBrush":"撩头发",
@@ -26,9 +44,27 @@ struct PetAction: RawRepresentable, Hashable {
             titles.merge(extra) { current,_ in current }
         }
         titles.merge(danceTitles) { current,_ in current }
+        // Localized names replace the English Mixamo labels of installed actions only.
+        for (key,entry) in catalog?.actions ?? [:] where titles[key] != nil { titles[key] = entry.title }
         return titles
     }()
+    private static let categoryOf: [String:Category] = {
+        let byID = Dictionary(uniqueKeysWithValues:categories.map { ($0.id,$0) })
+        return titles.keys.reduce(into:[:]) { result,key in
+            result[key] = catalog?.actions[key].flatMap { byID[$0.category] }
+                ?? (danceTitles[key] != nil ? otherDances : others)
+        }
+    }()
     static let allCases = titles.keys.sorted().map { Self($0) }
+    /// Actions grouped in catalog order, sorted by title within each group.
+    static let grouped: [(category:Category, actions:[Self])] = {
+        let groups = Dictionary(grouping:allCases) { $0.category.id }
+        return categories.compactMap { c in
+            groups[c.id].map { (c,$0.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) }
+        }
+    }()
+    var category: Category { Self.categoryOf[rawValue] ?? Self.others }
+    var isDance: Bool { Self.danceTitles[rawValue] != nil }
     static let danceShow: [Self] = {
         guard let url = Bundle.main.url(forResource:"dance-show",withExtension:"json"),
               let data = try? Data(contentsOf:url),

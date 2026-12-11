@@ -1,0 +1,734 @@
+{
+ "categories": [
+  {
+   "id": "signature",
+   "title": "招牌"
+  },
+  {
+   "id": "daily",
+   "title": "日常"
+  },
+  {
+   "id": "mood",
+   "title": "情绪"
+  },
+  {
+   "id": "sport",
+   "title": "运动"
+  },
+  {
+   "id": "hiphop",
+   "title": "街舞"
+  },
+  {
+   "id": "breaking",
+   "title": "霹雳舞"
+  },
+  {
+   "id": "latin",
+   "title": "拉丁"
+  },
+  {
+   "id": "jazz",
+   "title": "爵士与摇摆"
+  },
+  {
+   "id": "fun",
+   "title": "趣味舞"
+  },
+  {
+   "id": "pose",
+   "title": "舞姿"
+  }
+ ],
+ "actions": {
+  "Agreeing": {
+   "title": "点头赞同",
+   "category": "daily"
+  },
+  "Air_Squat": {
+   "title": "深蹲",
+   "category": "sport"
+  },
+  "Annoyed": {
+   "title": "摇头",
+   "category": "mood"
+  },
+  "Arm_Gesture": {
+   "title": "手臂示意",
+   "category": "daily"
+  },
+  "Arm_Stretching": {
+   "title": "伸展手臂",
+   "category": "sport"
+  },
+  "Arms_Hip_Hop_Dance": {
+   "title": "摆臂舞",
+   "category": "hiphop"
+  },
+  "Bashful": {
+   "title": "害羞",
+   "category": "mood"
+  },
+  "Bboy_Hip_Hop_Move": {
+   "title": "街舞步",
+   "category": "hiphop"
+  },
+  "Bboy_Hip_Hop_Move_2": {
+   "title": "街舞步 2",
+   "category": "hiphop"
+  },
+  "Bboy_Pose_To_Idle": {
+   "title": "霹雳定格收势",
+   "category": "breaking"
+  },
+  "Bboy_Uprock": {
+   "title": "霹雳站立舞步",
+   "category": "breaking"
+  },
+  "Bboy_Uprock_Start": {
+   "title": "霹雳站立舞步 · 起势",
+   "category": "breaking"
+  },
+  "Being_Cocky": {
+   "title": "得意",
+   "category": "mood"
+  },
+  "Belly_Dance": {
+   "title": "肚皮舞",
+   "category": "latin"
+  },
+  "Bellydancing": {
+   "title": "肚皮舞 2",
+   "category": "latin"
+  },
+  "Booty_Hip_Hop_Dance": {
+   "title": "扭臀街舞",
+   "category": "hiphop"
+  },
+  "Breakdance_1990": {
+   "title": "单手倒立旋转 · 收势",
+   "category": "breaking"
+  },
+  "Breakdance_1990_2": {
+   "title": "单手倒立旋转 · 起势",
+   "category": "breaking"
+  },
+  "Breakdance_1990_3": {
+   "title": "单手倒立旋转",
+   "category": "breaking"
+  },
+  "Breakdance_Ending_1": {
+   "title": "霹雳收尾 1",
+   "category": "breaking"
+  },
+  "Breakdance_Ending_2": {
+   "title": "霹雳收尾 2",
+   "category": "breaking"
+  },
+  "Breakdance_Ending_3": {
+   "title": "霹雳收尾 3",
+   "category": "breaking"
+  },
+  "Breakdance_Footwork_1": {
+   "title": "地板脚步 1",
+   "category": "breaking"
+  },
+  "Breakdance_Footwork_2": {
+   "title": "地板脚步 2",
+   "category": "breaking"
+  },
+  "Breakdance_Footwork_3": {
+   "title": "地板脚步 3",
+   "category": "breaking"
+  },
+  "Breakdance_Footwork_To_Freeze": {
+   "title": "地板脚步接定格",
+   "category": "breaking"
+  },
+  "Breakdance_Footwork_To_Idle": {
+   "title": "地板脚步 · 起身站立",
+   "category": "breaking"
+  },
+  "Breakdance_Footwork_To_Idle_2": {
+   "title": "地板脚步 · 起身叉腰",
+   "category": "breaking"
+  },
+  "Breakdance_Freeze_Var_1": {
+   "title": "霹雳定格 1",
+   "category": "breaking"
+  },
+  "Breakdance_Freeze_Var_2": {
+   "title": "霹雳定格 2",
+   "category": "breaking"
+  },
+  "Breakdance_Freeze_Var_3": {
+   "title": "霹雳定格 3",
+   "category": "breaking"
+  },
+  "Breakdance_Freeze_Var_4": {
+   "title": "霹雳定格 4",
+   "category": "breaking"
+  },
+  "Breakdance_Freezes": {
+   "title": "霹雳连续定格",
+   "category": "breaking"
+  },
+  "Breakdance_Ready": {
+   "title": "霹雳预备",
+   "category": "breaking"
+  },
+  "Breakdance_Ready_2": {
+   "title": "霹雳预备 · 起势",
+   "category": "breaking"
+  },
+  "Breakdance_Ready_3": {
+   "title": "霹雳预备 · 收势",
+   "category": "breaking"
+  },
+  "Breakdance_Swipes": {
+   "title": "霹雳横扫",
+   "category": "breaking"
+  },
+  "Breakdance_Uprock": {
+   "title": "站立摇摆",
+   "category": "breaking"
+  },
+  "Breakdance_Uprock_2": {
+   "title": "站立摇摆 · 起势",
+   "category": "breaking"
+  },
+  "Breakdance_Uprock_To_Ground": {
+   "title": "站立转地板",
+   "category": "breaking"
+  },
+  "Breakdance_Uprock_To_Ground_2": {
+   "title": "站立转地板 2",
+   "category": "breaking"
+  },
+  "Breakdance_Uprock_Var_1": {
+   "title": "站立摇摆变奏 1",
+   "category": "breaking"
+  },
+  "Breakdance_Uprock_Var_1_End": {
+   "title": "站立摇摆变奏 1 · 收势",
+   "category": "breaking"
+  },
+  "Breakdance_Uprock_Var_1_Start": {
+   "title": "站立摇摆变奏 1 · 起势",
+   "category": "breaking"
+  },
+  "Breakdance_Uprock_Var_2": {
+   "title": "站立摇摆变奏 2",
+   "category": "breaking"
+  },
+  "Breathing_Idle": {
+   "title": "呼吸待机",
+   "category": "daily"
+  },
+  "Brooklyn_Uprock": {
+   "title": "布鲁克林摇摆",
+   "category": "breaking"
+  },
+  "Catwalk_Idle": {
+   "title": "模特站姿",
+   "category": "daily"
+  },
+  "Catwalk_Walk": {
+   "title": "原地走步",
+   "category": "sport"
+  },
+  "Cheering": {
+   "title": "欢呼",
+   "category": "mood"
+  },
+  "Chicken_Dance": {
+   "title": "小鸡舞",
+   "category": "fun"
+  },
+  "Clap": {
+   "title": "鼓掌",
+   "category": "mood"
+  },
+  "Cocky_Head_Turn": {
+   "title": "自信回头",
+   "category": "mood"
+  },
+  "CoinFlick": {
+   "title": "发射硬币",
+   "category": "signature"
+  },
+  "CoinToss": {
+   "title": "抛硬币",
+   "category": "signature"
+  },
+  "CrossPeace": {
+   "title": "交叉步比耶",
+   "category": "signature"
+  },
+  "Crossleg_Freeze": {
+   "title": "盘腿定格",
+   "category": "breaking"
+  },
+  "Crouch_Idle_02_Looking_Around": {
+   "title": "蹲下环顾",
+   "category": "daily"
+  },
+  "Dancing": {
+   "title": "非洲彩虹舞",
+   "category": "fun"
+  },
+  "Dancing_2": {
+   "title": "肚皮舞 3",
+   "category": "latin"
+  },
+  "Dancing_3": {
+   "title": "芭蕾 2",
+   "category": "jazz"
+  },
+  "Dancing_4": {
+   "title": "芭蕾 1",
+   "category": "jazz"
+  },
+  "Dancing_5": {
+   "title": "布加洛舞",
+   "category": "jazz"
+  },
+  "Dancing_6": {
+   "title": "非洲面条舞",
+   "category": "fun"
+  },
+  "Dancing_Maraschino_Step": {
+   "title": "玛拉斯奇诺舞步",
+   "category": "fun"
+  },
+  "Dancing_Running_Man": {
+   "title": "跑男舞",
+   "category": "hiphop"
+  },
+  "Dancing_Twerk": {
+   "title": "电臀舞",
+   "category": "fun"
+  },
+  "Female_Dance_Pose": {
+   "title": "女舞姿 · 踮脚抬腿",
+   "category": "pose"
+  },
+  "Female_Dance_Pose_2": {
+   "title": "女舞姿 · 踮脚举臂",
+   "category": "pose"
+  },
+  "Female_Dance_Pose_3": {
+   "title": "女舞姿 · 点脚背",
+   "category": "pose"
+  },
+  "Female_Dance_Pose_4": {
+   "title": "女舞姿 · 踮脚后仰",
+   "category": "pose"
+  },
+  "Female_Dance_Pose_5": {
+   "title": "女舞姿 · 踮脚抬腿 2",
+   "category": "pose"
+  },
+  "Female_Dance_Pose_6": {
+   "title": "女舞姿 · 踮脚后仰 2",
+   "category": "pose"
+  },
+  "Flair": {
+   "title": "托马斯全旋",
+   "category": "breaking"
+  },
+  "Flair_2": {
+   "title": "托马斯全旋 · 起势",
+   "category": "breaking"
+  },
+  "Flair_3": {
+   "title": "托马斯全旋 · 收势",
+   "category": "breaking"
+  },
+  "Gangnam_Style": {
+   "title": "骑马舞",
+   "category": "fun"
+  },
+  "HairBrush": {
+   "title": "撩头发",
+   "category": "signature"
+  },
+  "Head_Spinning": {
+   "title": "头旋",
+   "category": "breaking"
+  },
+  "Headspin_End": {
+   "title": "头旋 · 收势",
+   "category": "breaking"
+  },
+  "Headspin_Start": {
+   "title": "头旋 · 起势",
+   "category": "breaking"
+  },
+  "Hip_Hop_Dancing": {
+   "title": "街舞 · 滑步",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_10": {
+   "title": "街舞 · 跑男步 2",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_11": {
+   "title": "街舞 · 原地旋转",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_12": {
+   "title": "街舞 · 胸肋律动",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_13": {
+   "title": "街舞 · 害羞律动",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_14": {
+   "title": "街舞 · 抖肩",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_15": {
+   "title": "街舞 · 举手嗨起来",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_16": {
+   "title": "街舞 · 机械舞变奏",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_17": {
+   "title": "街舞 · 身体波浪",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_2": {
+   "title": "街舞 · 左右摇摆",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_4": {
+   "title": "街舞 · B-Boy 变奏",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_5": {
+   "title": "街舞 · 手臂波浪",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_6": {
+   "title": "街舞 · 踢步",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_7": {
+   "title": "街舞 · 震感律动",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_8": {
+   "title": "街舞 · 聆听律动",
+   "category": "hiphop"
+  },
+  "Hip_Hop_Dancing_9": {
+   "title": "街舞 · 跑男步",
+   "category": "hiphop"
+  },
+  "House_Dancing": {
+   "title": "浩室舞 3",
+   "category": "hiphop"
+  },
+  "House_Dancing_2": {
+   "title": "浩室舞 2",
+   "category": "hiphop"
+  },
+  "House_Dancing_3": {
+   "title": "浩室舞 4",
+   "category": "hiphop"
+  },
+  "Jazz_Dancing": {
+   "title": "爵士 · 高踢腿",
+   "category": "jazz"
+  },
+  "Jazz_Dancing_2": {
+   "title": "爵士 · 环绕（循环）",
+   "category": "jazz"
+  },
+  "Jazz_Dancing_3": {
+   "title": "爵士 · 方块步",
+   "category": "jazz"
+  },
+  "Jazz_Dancing_4": {
+   "title": "爵士 · 环绕",
+   "category": "jazz"
+  },
+  "Jazz_Dancing_5": {
+   "title": "爵士 · 推掌",
+   "category": "jazz"
+  },
+  "Jump": {
+   "title": "开心跳",
+   "category": "mood"
+  },
+  "Locking_Hip_Hop_Dance": {
+   "title": "锁舞",
+   "category": "hiphop"
+  },
+  "Macarena_Dance": {
+   "title": "马卡雷纳舞",
+   "category": "fun"
+  },
+  "Male_Dance_Pose": {
+   "title": "男舞姿 · 开腿左倾",
+   "category": "pose"
+  },
+  "Male_Dance_Pose_2": {
+   "title": "男舞姿 · 交叉腿",
+   "category": "pose"
+  },
+  "Male_Dance_Pose_3": {
+   "title": "男舞姿 · 单脚展臂",
+   "category": "pose"
+  },
+  "Male_Dance_Pose_4": {
+   "title": "男舞姿 · 开腿右倾",
+   "category": "pose"
+  },
+  "Moonwalk": {
+   "title": "太空步",
+   "category": "hiphop"
+  },
+  "Northern_Soul_Dance": {
+   "title": "北方灵魂舞",
+   "category": "jazz"
+  },
+  "Northern_Soul_Floor_Combo": {
+   "title": "北方灵魂 · 地面连招",
+   "category": "jazz"
+  },
+  "Northern_Soul_Floor_Spin": {
+   "title": "北方灵魂 · 地面旋转",
+   "category": "jazz"
+  },
+  "Northern_Soul_Spin": {
+   "title": "北方灵魂 · 旋转",
+   "category": "jazz"
+  },
+  "Northern_Soul_Spin_Combo": {
+   "title": "北方灵魂 · 旋转连招",
+   "category": "jazz"
+  },
+  "Pointing_Forward": {
+   "title": "向前示意",
+   "category": "daily"
+  },
+  "Pouting": {
+   "title": "撅嘴",
+   "category": "mood"
+  },
+  "Robot_Hip_Hop_Dance": {
+   "title": "机械舞",
+   "category": "hiphop"
+  },
+  "Rumba_Dancing": {
+   "title": "伦巴",
+   "category": "latin"
+  },
+  "Run": {
+   "title": "跑步",
+   "category": "sport"
+  },
+  "Salsa_Dancing": {
+   "title": "萨尔萨 · 双人变奏五",
+   "category": "latin"
+  },
+  "Salsa_Dancing_10": {
+   "title": "萨尔萨 · 左右摇摆",
+   "category": "latin"
+  },
+  "Salsa_Dancing_2": {
+   "title": "萨尔萨 · 变奏五",
+   "category": "latin"
+  },
+  "Salsa_Dancing_3": {
+   "title": "萨尔萨 · 双旋",
+   "category": "latin"
+  },
+  "Salsa_Dancing_4": {
+   "title": "萨尔萨 · 双人变奏二",
+   "category": "latin"
+  },
+  "Salsa_Dancing_5": {
+   "title": "萨尔萨 · 基础步",
+   "category": "latin"
+  },
+  "Salsa_Dancing_6": {
+   "title": "萨尔萨 · 双人变奏一",
+   "category": "latin"
+  },
+  "Salsa_Dancing_7": {
+   "title": "萨尔萨 · 旋转拍手",
+   "category": "latin"
+  },
+  "Salsa_Dancing_8": {
+   "title": "萨尔萨 · 前后步",
+   "category": "latin"
+  },
+  "Salsa_Dancing_9": {
+   "title": "萨尔萨 · 变奏八",
+   "category": "latin"
+  },
+  "Samba_Dancing": {
+   "title": "桑巴 · 雷鬼",
+   "category": "latin"
+  },
+  "Samba_Dancing_2": {
+   "title": "桑巴 · 放克",
+   "category": "latin"
+  },
+  "Samba_Dancing_3": {
+   "title": "桑巴 · 巡游",
+   "category": "latin"
+  },
+  "Samba_Dancing_4": {
+   "title": "桑巴 · 鼓乐",
+   "category": "latin"
+  },
+  "Samba_Dancing_5": {
+   "title": "桑巴 · 切分",
+   "category": "latin"
+  },
+  "Samba_Dancing_6": {
+   "title": "桑巴 · 快板",
+   "category": "latin"
+  },
+  "Samba_Dancing_7": {
+   "title": "桑巴 · 帕戈德",
+   "category": "latin"
+  },
+  "Samba_Dancing_8": {
+   "title": "桑巴 · 甘迪",
+   "category": "latin"
+  },
+  "Shopping_Cart_Dance": {
+   "title": "购物车舞",
+   "category": "fun"
+  },
+  "Shuffling": {
+   "title": "鬼步舞",
+   "category": "hiphop"
+  },
+  "SideSit": {
+   "title": "侧坐",
+   "category": "daily"
+  },
+  "Silly_Dancing": {
+   "title": "搞怪 · 卷心菜舞",
+   "category": "fun"
+  },
+  "Silly_Dancing_2": {
+   "title": "搞怪 · 扭扭舞",
+   "category": "fun"
+  },
+  "Slide_Hip_Hop_Dance": {
+   "title": "滑步街舞",
+   "category": "hiphop"
+  },
+  "Slide_Hip_Hop_Walk": {
+   "title": "滑步街舞走",
+   "category": "hiphop"
+  },
+  "Snake_Hip_Hop_Dance": {
+   "title": "蛇形街舞",
+   "category": "hiphop"
+  },
+  "Standing_Clap": {
+   "title": "站立鼓掌",
+   "category": "mood"
+  },
+  "Standing_Thumbs_Up": {
+   "title": "竖起大拇指",
+   "category": "daily"
+  },
+  "Step_Hip_Hop_Dance": {
+   "title": "踏步街舞",
+   "category": "hiphop"
+  },
+  "Swing_Dancing": {
+   "title": "摇摆舞 · 希姆沙姆 1",
+   "category": "jazz"
+  },
+  "Swing_Dancing_2": {
+   "title": "摇摆舞 · 希姆沙姆 2",
+   "category": "jazz"
+  },
+  "Swing_Dancing_3": {
+   "title": "摇摆舞 · 查尔斯顿",
+   "category": "jazz"
+  },
+  "Swing_Dancing_4": {
+   "title": "摇摆舞 · 查尔斯顿疯狂腿",
+   "category": "jazz"
+  },
+  "Swing_Dancing_5": {
+   "title": "摇摆舞 · 查尔斯顿 2",
+   "category": "jazz"
+  },
+  "Thriller_Idle": {
+   "title": "僵尸舞 · 待机",
+   "category": "fun"
+  },
+  "Thriller_Part_1": {
+   "title": "僵尸舞 · 第一段",
+   "category": "fun"
+  },
+  "Thriller_Part_2": {
+   "title": "僵尸舞 · 第二段",
+   "category": "fun"
+  },
+  "Thriller_Part_3": {
+   "title": "僵尸舞 · 第三段",
+   "category": "fun"
+  },
+  "Thriller_Part_4": {
+   "title": "僵尸舞 · 第四段",
+   "category": "fun"
+  },
+  "Throwing_Dice": {
+   "title": "掷骰子",
+   "category": "daily"
+  },
+  "Tut_Hip_Hop_Dance": {
+   "title": "埃及手舞",
+   "category": "hiphop"
+  },
+  "Tut_Hip_Hop_Dance_2": {
+   "title": "埃及手舞 2",
+   "category": "hiphop"
+  },
+  "Twist_Dance": {
+   "title": "扭摆舞",
+   "category": "fun"
+  },
+  "VendingKick": {
+   "title": "短踢",
+   "category": "signature"
+  },
+  "Wave_Hip_Hop_Dance": {
+   "title": "波浪街舞 · 挥臂",
+   "category": "hiphop"
+  },
+  "Wave_Hip_Hop_Dance_2": {
+   "title": "波浪街舞 2",
+   "category": "hiphop"
+  },
+  "Wave_Hip_Hop_Dance_3": {
+   "title": "波浪街舞 1",
+   "category": "hiphop"
+  },
+  "Waving": {
+   "title": "挥手招呼",
+   "category": "daily"
+  },
+  "Ymca_Dance": {
+   "title": "YMCA 舞",
+   "category": "fun"
+  }
+ }
+}

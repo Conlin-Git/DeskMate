@@ -33,6 +33,7 @@ else
 fi
 unzip -qo Assets/MisakaModel.zip -d "$CONTENTS/Resources"
 cp Assets/dance-show.json "$CONTENTS/Resources/"
+cp Assets/action-catalog.json "$CONTENTS/Resources/"
 if [[ -z "${MISAKA_DANCE_DIR:-}" && -f "$PWD/Build/dances/dance-catalog.json" ]]; then
     MISAKA_DANCE_DIR="$PWD/Build/dances"
 fi
@@ -49,6 +50,10 @@ if [[ -n "${MISAKA_DANCE_DIR:-}" ]]; then
 fi
 swiftc -O -module-cache-path "$BUILD/swift-cache" Tools/figure.swift -o "$BUILD/figure"
 "$BUILD/figure" "$CONTENTS/Resources" "$PWD/Assets/flick-secondary.json"
+if [[ -d "$CONTENTS/Resources/Dances" && -z "${MISAKA_SKIP_DECLIP:-}" ]]; then
+    # Push hands and forearms out of the body in the refitted dances; unchanged clips come from the cache.
+    python3 -W ignore Tools/declip_motion.py fix "$CONTENTS/Resources" "$CONTENTS/Resources/Dances" --cache "$BUILD/declip-cache" > "$BUILD/declip-report.log"
+fi
 ditto Brand/Face "$CONTENTS/Resources/Face"
 cp Resources/companion-lines.json "$CONTENTS/Resources/"
 swiftc -O -module-cache-path "$BUILD/swift-cache" Sources/TextScore.swift Tools/bake_dialogue.swift -o "$BUILD/bake-dialogue"

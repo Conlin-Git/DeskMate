@@ -101,6 +101,22 @@ final class Studio:ObservableObject {
         draft.mapping=choices
         preview.needsDisplay=true
     }
+    func addToRotation(_ key:String) {
+        guard !draft.slots.contains(key),let free=draft.slots.firstIndex(of:"") else {return}
+        draft.slots[free]=key
+    }
+    func removeFromRotation(_ key:String) {
+        if let index=draft.slots.firstIndex(of:key) {removeFromRotation(at:index)}
+    }
+    /// Removes a slot and closes the gap, keeping the reminder on the same action.
+    func removeFromRotation(at index:Int) {
+        guard draft.slots.indices.contains(index) else {return}
+        var next=draft
+        next.slots.remove(at:index)
+        next.slots.append("")
+        if next.reminder==index {next.reminder = -1} else if next.reminder>index {next.reminder-=1}
+        draft=next
+    }
     func apply(){guard !loading,let preview else{return};onApply?(draft,preview.imported)}
 }
 private struct PreviewSurface:NSViewRepresentable {
@@ -120,90 +136,16 @@ struct SettingsView:View {
             Group {
                 if let preview=studio.preview {
                     HStack(alignment:.top,spacing:16){
-                        VStack(alignment:.leading,spacing:12){
-                            HStack {
-                                Picker("角色",selection:Binding(get:{studio.draft.id},set:{studio.choose(library.profile($0))})) {
-                                    ForEach(library.profiles){Text($0.name).tag($0.id)}
-                                }
-                                Button(library.importing ? "导入中…" : "导入 FBX…"){studio.importModel()}.disabled(library.importing)
-                                let imported=library.profiles.filter {$0.id != "original"}
-                                if !imported.isEmpty {
-                                    Menu {
-                                        ForEach(imported) {profile in
-                                            Button(profile.name,role:.destructive){removingProfile=profile}
-                                        }
-                                    } label: {Image(systemName:"trash")}
-                                        .fixedSize().accessibilityLabel("移除导入角色").help("移除导入角色")
-                                }
-                            }
-                            PreviewSurface(surface:preview).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:14))
-                            HStack{Text("滚轮或触控板横滑旋转").font(.caption).foregroundStyle(.secondary);Spacer()
-                                if preview.imported?.joints.isEmpty == false {Button("骨骼映射…"){showMap=true}}
-                            }
-                            if !preview.animated {Text("当前为静态展示。播放动作需要已蒙皮的人形骨架和完整映射。").font(.callout)}
-                        }.frame(minWidth:275)
+                        characterColumn(preview).frame(width:250)
                         Divider()
-                        VStack(alignment:.leading,spacing:10){
-                            Text("动作预览").font(.headline)
-                            HStack {
-                                ActionPicker(selection:$studio.action,label:"预览动作")
-                                Button("播放"){studio.play(studio.action)}
-                            }
-                            .disabled(!preview.animated)
-                            Divider()
-                            Text("桌面动作（最多 \(Profile.slotCount) 个）").font(.headline)
-                            ScrollView {
-                                LazyVStack(spacing:8) {
-                                    ForEach(studio.draft.slots.indices,id:\.self){ i in
-                                        let empty=studio.draft.slots[i].isEmpty
-                                        HStack {
-                                            Text("\(i+1)").monospacedDigit().foregroundStyle(.secondary).frame(width:20,alignment:.trailing)
-                                            ActionPicker(selection:$studio.draft.slots[i],label:"动作槽 \(i+1)",emptyTitle:"未设置")
-                                            Button {studio.play(studio.draft.slots[i])} label:{Image(systemName:"play.fill")}
-                                                .disabled(empty || !preview.animated)
-                                            Button {studio.draft.reminder=i} label:{Image(systemName:studio.draft.reminder==i && !empty ? "bell.fill":"bell")}
-                                                .disabled(empty).help("提醒时播放这个动作")
-                                        }
-                                    }
-                                }.padding(.trailing,4)
-                            }
-                            HStack {
-                                Text("桌面播放")
-                                ActionPicker(selection:Binding(get:{studio.draft.pinnedAction ?? ""},set:{studio.draft.pinnedAction=$0.isEmpty ? nil:$0}),
-                                             label:"桌面播放",emptyTitle:"自动 · 每 15 秒随机",prefix:"固定 · ")
-                            }.disabled(!preview.animated)
-                            Button("放到桌面"){studio.apply()}.buttonStyle(.borderedProminent)
-                        }.frame(width:248)
+                        ActionStudio(studio:studio,animated:preview.animated)
                     }.disabled(studio.loading).overlay {if studio.loading {ProgressView("正在载入角色…")}}
                 } else {Color.clear}
             }.padding(18).tabItem{Label("角色与动作",systemImage:"figure.stand")}.tag(0)
-            TasksView(library:library,notify:notify).tabItem{Label("待办提醒",systemImage:"checklist")}.tag(1)
-            Form {
-                Toggle("登录 Mac 时启动 Misaka",isOn:Binding(get:{login == .enabled || login == .requiresApproval},set:{on in
-                    do{if on {try SMAppService.mainApp.register()} else {try SMAppService.mainApp.unregister()}}catch{library.error=error.localizedDescription}
-                    login=SMAppService.mainApp.status
-                }))
-                if login == .requiresApproval {Button("打开系统登录项设置"){SMAppService.openSystemSettingsLoginItems()}}
-                Section("桌宠大小") {
-                    Slider(value:Binding(get:{ library.desktopSize },set:library.setDesktopSize),
-                           in:DesktopSize.minimum...DesktopSize.maximum) {
-                        Text("人物高度")
-                    } minimumValueLabel: {
-                        Text("10%")
-                    } maximumValueLabel: {
-                        Text("1/3 屏高")
-                    }
-                    Text("当前占屏高 \(library.desktopSize.formatted(.percent.precision(.fractionLength(1))))")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Section("桌宠陪伴") {
-                    Toggle("开机登录和解锁时欢迎我", isOn:$library.greetings)
-                    Toggle("每 15 分钟聊一句", isOn:$library.chatter)
-                    Toggle("点击美琴时回应", isOn:$library.clickReplies)
-                }
-            }.formStyle(.grouped).tabItem{Label("通用",systemImage:"gearshape")}.tag(2)
+            TasksView(library:library).tabItem{Label("待办提醒",systemImage:"checklist")}.tag(1)
+            generalForm.tabItem{Label("通用",systemImage:"gearshape")}.tag(2)
             AboutView(update:update).tabItem{Label("关于",systemImage:"info.circle")}.tag(3)
-        }.frame(minWidth:660,minHeight:500)
+        }.frame(minWidth:720,minHeight:540)
         .sheet(isPresented:$showMap){MappingView(studio:studio)}
         .confirmationDialog("移除导入角色？",isPresented:Binding(get:{removingProfile != nil},set:{if !$0 {removingProfile=nil}}),
                             titleVisibility:.visible,presenting:removingProfile) {profile in
@@ -214,6 +156,248 @@ struct SettingsView:View {
         }
         .alert("Misaka",isPresented:Binding(get:{!library.error.isEmpty},set:{if !$0{library.error=""}})){Button("好"){library.error=""}} message:{Text(library.error)}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in login=SMAppService.mainApp.status}
+    }
+
+    private func characterColumn(_ preview:PetView)->some View {
+        VStack(alignment:.leading,spacing:10){
+            HStack(spacing:6) {
+                Picker("角色",selection:Binding(get:{studio.draft.id},set:{studio.choose(library.profile($0))})) {
+                    ForEach(library.profiles){Text($0.name).tag($0.id)}
+                }.labelsHidden()
+                // Import, bone mapping and removal share one menu instead of three buttons.
+                Menu {
+                    Button(library.importing ? "导入中…" : "导入 FBX 角色…"){studio.importModel()}.disabled(library.importing)
+                    if preview.imported?.joints.isEmpty == false {Button("骨骼映射…"){showMap=true}}
+                    let imported=library.profiles.filter {$0.id != "original"}
+                    if !imported.isEmpty {
+                        Divider()
+                        Menu("移除导入角色") {
+                            ForEach(imported) {profile in Button(profile.name,role:.destructive){removingProfile=profile}}
+                        }
+                    }
+                } label: {Image(systemName:"ellipsis.circle")}
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("角色操作").help("导入、映射或移除角色")
+            }
+            PreviewSurface(surface:preview).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:14))
+            Text(preview.animated ? "点动作即可预览 · 滚轮或触控板横滑旋转" : "当前为静态展示。播放动作需要已蒙皮的人形骨架和完整映射。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var generalForm:some View {
+        Form {
+            Section("启动") {
+                Toggle("登录 Mac 时启动 Misaka",isOn:Binding(get:{login == .enabled || login == .requiresApproval},set:{on in
+                    do{if on {try SMAppService.mainApp.register()} else {try SMAppService.mainApp.unregister()}}catch{library.error=error.localizedDescription}
+                    login=SMAppService.mainApp.status
+                }))
+                if login == .requiresApproval {Button("打开系统登录项设置"){SMAppService.openSystemSettingsLoginItems()}}
+            }
+            Section("桌宠大小") {
+                Slider(value:Binding(get:{ library.desktopSize },set:library.setDesktopSize),
+                       in:DesktopSize.minimum...DesktopSize.maximum) {
+                    Text("人物高度")
+                } minimumValueLabel: {
+                    Text("10%")
+                } maximumValueLabel: {
+                    Text("1/3 屏高")
+                }
+                Text("当前占屏高 \(library.desktopSize.formatted(.percent.precision(.fractionLength(1))))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("陪伴") {
+                Toggle("开机登录和解锁时欢迎我", isOn:$library.greetings)
+                Toggle("每 15 分钟聊一句", isOn:$library.chatter)
+                Toggle("点击时回应", isOn:$library.clickReplies)
+            }
+            Section("提醒") {
+                Toggle("每小时整点提醒",isOn:$library.hourly)
+                if library.hourly {
+                    TextField("整点提醒文案",text:$library.hourlyText)
+                }
+                LabeledContent("系统通知") {
+                    Button("允许退出后通知…",action:notify)
+                }
+            }
+        }.formStyle(.grouped)
+    }
+}
+
+/// The action library, the desktop rotation and the reminder action of one profile.
+private struct ActionStudio:View {
+    @ObservedObject var studio:Studio
+    let animated:Bool
+    @State private var search=""
+    @State private var category:String?
+
+    var body:some View {
+        let rotation=studio.draft.slots.enumerated().filter {!$0.element.isEmpty}
+        let inRotation=Set(rotation.map(\.element))
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Text("动作库").font(.headline)
+                Spacer()
+                TextField("搜索动作",text:$search).textFieldStyle(.roundedBorder).frame(width:170)
+            }
+            CategoryBar(selection:$category)
+            ActionList(query:search,category:category,selection:studio.action) {action in
+                ActionRow(action:action,selected:studio.action==action.rawValue,inRotation:inRotation.contains(action.rawValue),
+                          pinned:studio.draft.pinnedAction==action.rawValue,animated:animated,
+                          canAdd:rotation.count<Profile.slotCount,studio:studio)
+            }.background(Color(nsColor:.controlBackgroundColor).opacity(0.5),in:RoundedRectangle(cornerRadius:8))
+            Divider()
+            HStack {
+                Text("桌面轮播").font(.headline)
+                Text("\(rotation.count)/\(Profile.slotCount)").monospacedDigit().foregroundStyle(.secondary)
+                Spacer()
+                Text("自动模式下每 15 秒从这里随机挑一个").font(.caption).foregroundStyle(.secondary)
+            }
+            if rotation.isEmpty {
+                Text("在上方动作库点 ＋ 加入").font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth:.infinity,minHeight:34)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:108),spacing:6)],alignment:.leading,spacing:6) {
+                        ForEach(rotation,id:\.offset) {slot in
+                            RotationChip(title:PetAction(rawValue:slot.element)?.title ?? slot.element,
+                                         remind:studio.draft.reminder==slot.offset,
+                                         play:{studio.play(slot.element)},remove:{studio.removeFromRotation(at:slot.offset)})
+                        }
+                    }
+                }.frame(maxHeight:84)
+            }
+            HStack {
+                Picker("提醒时播放",selection:Binding(get:{rotation.contains {$0.offset==studio.draft.reminder} ? studio.draft.reminder:-1},
+                                                set:{studio.draft.reminder=$0})) {
+                    Text("不播放").tag(-1)
+                    ForEach(rotation,id:\.offset) {slot in Text(PetAction(rawValue:slot.element)?.title ?? slot.element).tag(slot.offset)}
+                }.fixedSize()
+                Spacer()
+                if let pinned=studio.draft.pinnedAction.flatMap(PetAction.init(rawValue:)) {
+                    Label("固定：\(pinned.title)",systemImage:"pin.fill").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Button("取消固定"){studio.draft.pinnedAction=nil}.controlSize(.small)
+                }
+                Button("应用到桌面"){studio.apply()}.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+}
+
+private struct ActionRow:View {
+    let action:PetAction
+    let selected:Bool, inRotation:Bool, pinned:Bool, animated:Bool, canAdd:Bool
+    let studio:Studio
+    var body:some View {
+        HStack(spacing:8) {
+            Button {studio.play(action.rawValue)} label: {
+                HStack(spacing:6) {
+                    Image(systemName:selected ? "play.circle.fill":"play.circle").foregroundStyle(selected ? Color.accentColor:.secondary)
+                    Text(action.title).lineLimit(1)
+                    if pinned {Image(systemName:"pin.fill").imageScale(.small).foregroundStyle(.secondary)}
+                    Spacer(minLength:4)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(!animated).help("预览「\(action.title)」")
+            Button {
+                if inRotation {studio.removeFromRotation(action.rawValue)} else {studio.addToRotation(action.rawValue)}
+            } label: {
+                Image(systemName:inRotation ? "checkmark.circle.fill":"plus.circle")
+                    .foregroundStyle(inRotation ? Color.accentColor:.secondary)
+            }.buttonStyle(.plain).disabled(!inRotation && !canAdd)
+                .help(inRotation ? "移出桌面轮播" : "加入桌面轮播").accessibilityLabel(inRotation ? "移出桌面轮播" : "加入桌面轮播")
+        }.padding(.horizontal,8).frame(height:26)
+            .background(selected ? Color.accentColor.opacity(0.12):.clear,in:RoundedRectangle(cornerRadius:5))
+            .contextMenu {
+                Button("预览"){studio.play(action.rawValue)}.disabled(!animated)
+                Button(inRotation ? "移出桌面轮播":"加入桌面轮播"){
+                    if inRotation {studio.removeFromRotation(action.rawValue)} else {studio.addToRotation(action.rawValue)}
+                }.disabled(!inRotation && !canAdd)
+                Button(pinned ? "取消固定":"固定在桌面播放"){studio.draft.pinnedAction=pinned ? nil:action.rawValue}.disabled(!animated)
+            }
+    }
+}
+
+private struct RotationChip:View {
+    let title:String, remind:Bool
+    let play:()->Void, remove:()->Void
+    var body:some View {
+        HStack(spacing:4) {
+            if remind {Image(systemName:"bell.fill").imageScale(.small).foregroundStyle(.secondary).help("提醒时播放")}
+            Button(action:play) {Text(title).lineLimit(1)}.buttonStyle(.plain).help("预览「\(title)」")
+            Spacer(minLength:0)
+            Button(action:remove) {Image(systemName:"xmark").imageScale(.small)}.buttonStyle(.plain)
+                .foregroundStyle(.secondary).accessibilityLabel("移出\(title)").help("移出桌面轮播")
+        }.font(.callout).padding(.horizontal,8).padding(.vertical,4)
+            .background(Color.secondary.opacity(0.12),in:Capsule())
+    }
+}
+
+/// Horizontal filter of action categories; `nil` shows everything.
+private struct CategoryBar:View {
+    @Binding var selection:String?
+    var body:some View {
+        ScrollView(.horizontal,showsIndicators:false) {
+            HStack(spacing:6) {
+                chip("全部",id:nil,count:PetAction.allCases.count)
+                ForEach(PetAction.grouped,id:\.category.id) {group in
+                    chip(group.category.title,id:group.category.id,count:group.actions.count)
+                }
+            }
+        }
+    }
+    private func chip(_ title:String,id:String?,count:Int)->some View {
+        let on=selection==id
+        return Button {selection=id} label: {
+            Text("\(title) \(count)").font(.callout).padding(.horizontal,9).padding(.vertical,3)
+                .foregroundStyle(on ? Color.white:Color.primary)
+                .background(on ? Color.accentColor:Color.secondary.opacity(0.12),in:Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected:[])
+    }
+}
+
+extension PetAction {
+    /// Groups matching a search on the Chinese title, the key or the original English label.
+    static func groups(matching query:String,category:String?)->[(category:Category,actions:[Self])] {
+        let text=query.trimmingCharacters(in:.whitespacesAndNewlines)
+        let normalized=text.replacingOccurrences(of:"_",with:" ")
+        return grouped.compactMap { group in
+            guard category==nil || group.category.id==category else {return nil}
+            let actions=text.isEmpty ? group.actions : group.actions.filter { a in
+                a.title.localizedCaseInsensitiveContains(text) ||
+                a.rawValue.replacingOccurrences(of:"_",with:" ").localizedCaseInsensitiveContains(normalized) ||
+                (danceTitles[a.rawValue]?.localizedCaseInsensitiveContains(text) ?? false) ||
+                group.category.title.localizedCaseInsensitiveContains(text)
+            }
+            return actions.isEmpty ? nil : (group.category,actions)
+        }
+    }
+}
+
+/// A sectioned, lazily built list of actions.
+private struct ActionList<Row:View>:View {
+    let query:String
+    let category:String?
+    let selection:String
+    @ViewBuilder let row:(PetAction)->Row
+    var body:some View {
+        let groups=PetAction.groups(matching:query,category:category)
+        if groups.isEmpty {
+            Text("没有匹配的动作").foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
+        } else {
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:0,pinnedViews:[.sectionHeaders]) {
+                    ForEach(groups,id:\.category.id) {group in
+                        Section {
+                            ForEach(group.actions,id:\.rawValue) {row($0)}
+                        } header: {
+                            Text("\(group.category.title) · \(group.actions.count)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                .padding(.horizontal,8).padding(.vertical,4).frame(maxWidth:.infinity,alignment:.leading)
+                                .background(.bar)
+                        }
+                    }
+                }.padding(.vertical,2)
+            }.id("\(query)|\(category ?? "")")
+        }
     }
 }
 
@@ -250,15 +434,11 @@ private struct ActionChoices:View {
     let prefix:String
     let choose:(String)->Void
     @State private var search=""
+    @State private var category:String?
     @FocusState private var searching:Bool
 
     var body:some View {
         let query=search.trimmingCharacters(in:.whitespacesAndNewlines)
-        let normalized=query.replacingOccurrences(of:"_",with:" ")
-        let actions=query.isEmpty ? PetAction.allCases : PetAction.allCases.filter { action in
-            action.title.localizedCaseInsensitiveContains(query) ||
-            action.rawValue.replacingOccurrences(of:"_",with:" ").localizedCaseInsensitiveContains(normalized)
-        }
         let empty=emptyTitle.flatMap { query.isEmpty || $0.localizedCaseInsensitiveContains(query) ? $0:nil }
         VStack(spacing:8) {
             TextField("搜索动作",text:$search)
@@ -266,32 +446,24 @@ private struct ActionChoices:View {
                 .focused($searching)
                 .onSubmit {
                     if query.isEmpty {choose(selection)}
-                    else if let action=actions.first {choose(action.rawValue)}
+                    else if let action=PetAction.groups(matching:query,category:category).first?.actions.first {choose(action.rawValue)}
                     else if empty != nil {choose("")}
                 }
+            CategoryBar(selection:$category)
             Divider()
-            if actions.isEmpty && empty==nil {
-                Text("没有匹配的动作").foregroundStyle(.secondary)
-                    .frame(maxWidth:.infinity,maxHeight:.infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing:0) {
-                        if let empty {row(empty,key:"")}
-                        ForEach(actions,id:\.rawValue) {action in row(prefix+action.title,key:action.rawValue)}
-                    }
-                }.id(query)
-            }
-        }.padding(10).frame(width:300,height:304)
+            if let empty, category==nil {row(empty,key:"")}
+            ActionList(query:query,category:category,selection:selection) {action in row(prefix+action.title,key:action.rawValue)}
+        }.padding(10).frame(width:340,height:380)
             .onAppear {searching=true}
     }
 
     private func row(_ title:String,key:String)->some View {
         Button {choose(key)} label: {
             HStack {
-                Text(title).lineLimit(2)
+                Text(title).lineLimit(1)
                 Spacer(minLength:4)
                 if key==selection {Image(systemName:"checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true)}
-            }.padding(.horizontal,6).frame(minHeight:26).contentShape(Rectangle())
+            }.padding(.horizontal,8).frame(height:26).contentShape(Rectangle())
         }.buttonStyle(.plain).help(title)
             .accessibilityAddTraits(key==selection ? .isSelected:[])
     }
@@ -376,12 +548,10 @@ private struct MappingView:View {
 }
 private struct TasksView:View {
     @ObservedObject var library:Library
-    let notify:()->Void
     @State private var title=""
     @State private var edit:PetTask?
     @State private var reminderEdit:ReminderRequest?
     @State private var completedExpanded=false
-    @State private var showReminderSettings=false
 
     var body:some View {
         let alarms=library.tasks.filter(\.isAlarm)
@@ -418,20 +588,6 @@ private struct TasksView:View {
             }.frame(maxHeight:.infinity)
             Divider()
             HStack {
-                Button {showReminderSettings.toggle()} label: {Label("提醒设置…",systemImage:"bell")}
-                    .popover(isPresented:$showReminderSettings,arrowEdge:.bottom) {
-                        VStack(alignment:.leading,spacing:12) {
-                            Toggle("每小时整点提醒",isOn:$library.hourly)
-                            if library.hourly {
-                                TextField("整点提醒文案",text:$library.hourlyText).textFieldStyle(.roundedBorder)
-                            }
-                            Divider()
-                            Button("允许退出后使用系统通知…") {
-                                showReminderSettings=false
-                                notify()
-                            }
-                        }.padding(16).frame(width:280)
-                    }
                 Spacer()
                 Button {reminderEdit=ReminderRequest(task:nil)} label: {Label("添加提醒…",systemImage:"plus")}
                     .buttonStyle(.borderedProminent)
