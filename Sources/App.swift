@@ -45,7 +45,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         do {
             guard let resources=Bundle.main.resourceURL else {throw PetError("无法定位桌宠资源")}
             let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
-            library=try Library(directory:support.appendingPathComponent("DeskMate"))
+            library=try Library(directory:support.appendingPathComponent("Misaka"))
             book = try DialogueBook(resources:resources)
             view=try PetView(character:Character(resources:resources))
             let panel=PetPanel(contentRect:NSRect(x:0,y:0,width:153,height:167),
