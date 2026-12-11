@@ -31,7 +31,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='120Hz 屏幕上动作可达 120 帧，可在设置中选择自适应或固定帧率。新增摸头、拖动、桌面小跑和坐到窗口上等互动，以及久坐提醒、专注计时、全屏与通话时勿扰、拖入文字记待办、日程提醒和全局快捷键。动作包体积大幅缩小，并包含 2.0.19 的动作汉化分类与设置精简。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='新增换装：上衣、下装、袜子、鞋子和饰品可分别更换，支持导入服装模型、贴图层和饰品模型。服装自动跟随全部动作并隐藏被盖住的身体，已绑骨的服装保留自带权重，贴合结果会缓存。裙摆和头发加入弹簧骨骼，跟随动作自然摆动。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})
