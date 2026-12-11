@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-BUILD="${DESKMATE_BUILD_DIR:-$PWD/Build}"
+BUILD="${MISAKA_BUILD_DIR:-$PWD/Build}"
 APP="$BUILD/Misaka.app"
 CONTENTS="$APP/Contents"
 mkdir -p "$CONTENTS"/{MacOS,Resources,Frameworks} "$BUILD/swift-cache"
@@ -13,11 +13,11 @@ if [[ -f Assets/pet.json ]]; then
     ditto Assets "$CONTENTS/Resources"
 else
     # A fresh checkout uses the same embedded model and motions as the released app.
-    archive="${DESKMATE_ASSET_ZIP:-$BUILD/DeskMate-2.0.0.zip}"
+    archive="${MISAKA_ASSET_ZIP:-$BUILD/DeskMate-2.0.0.zip}"
     if [[ ! -f "$archive" ]]; then
         tmp=$(mktemp "$BUILD/assets.XXXXXX")
         trap 'rm -f "$tmp"' EXIT
-        curl -fL --retry 3 https://github.com/Conlin-Git/DeskMate/releases/download/v2.0.0/DeskMate-2.0.0.zip -o "$tmp"
+        curl -fL --retry 3 https://github.com/Conlin-Git/Misaka/releases/download/v2.0.0/DeskMate-2.0.0.zip -o "$tmp"
         echo "94c7242e65f5ef2bac3607fc1656c18d9747805b3bf2d358a098beee378cf0f5  $tmp" | shasum -a 256 -c -
         mv "$tmp" "$archive"
     else
@@ -33,19 +33,19 @@ else
 fi
 unzip -qo Assets/MisakaModel.zip -d "$CONTENTS/Resources"
 cp Assets/dance-show.json "$CONTENTS/Resources/"
-if [[ -z "${DESKMATE_DANCE_DIR:-}" && -f "$PWD/Build/dances/dance-catalog.json" ]]; then
-    DESKMATE_DANCE_DIR="$PWD/Build/dances"
+if [[ -z "${MISAKA_DANCE_DIR:-}" && -f "$PWD/Build/dances/dance-catalog.json" ]]; then
+    MISAKA_DANCE_DIR="$PWD/Build/dances"
 fi
-if [[ -n "${DESKMATE_DANCE_DIR:-}" && ! -f "$DESKMATE_DANCE_DIR/dance-catalog.json" ]]; then
+if [[ -n "${MISAKA_DANCE_DIR:-}" && ! -f "$MISAKA_DANCE_DIR/dance-catalog.json" ]]; then
     echo "找不到烘焙后的舞蹈目录" >&2
     exit 1
 fi
 if [[ -d "$CONTENTS/Resources/Dances" ]]; then
     rm -r "$CONTENTS/Resources/Dances"
 fi
-if [[ -n "${DESKMATE_DANCE_DIR:-}" ]]; then
+if [[ -n "${MISAKA_DANCE_DIR:-}" ]]; then
     mkdir -p "$CONTENTS/Resources/Dances"
-    cp "$DESKMATE_DANCE_DIR"/dance-catalog.json "$DESKMATE_DANCE_DIR"/*.clip "$CONTENTS/Resources/Dances/"
+    cp "$MISAKA_DANCE_DIR"/dance-catalog.json "$MISAKA_DANCE_DIR"/*.clip "$CONTENTS/Resources/Dances/"
 fi
 swiftc -O -module-cache-path "$BUILD/swift-cache" Tools/figure.swift -o "$BUILD/figure"
 "$BUILD/figure" "$CONTENTS/Resources" "$PWD/Assets/flick-secondary.json"

@@ -299,7 +299,7 @@ private struct ActionChoices:View {
 private struct AboutView:View {
     let update:()->Void
     private let authorURL=URL(string:"https://github.com/Conlin-Git")!
-    private let projectURL=URL(string:"https://github.com/Conlin-Git/DeskMate")!
+    private let projectURL=URL(string:"https://github.com/Conlin-Git/Misaka")!
     private var version:String {
         let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
         guard let build=Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String else {return version}

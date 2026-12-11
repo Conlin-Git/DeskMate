@@ -1,4 +1,4 @@
-"""Bake downloaded dance FBX files to DeskMate's private skeletal motion format.
+"""Bake downloaded dance FBX files to Misaka's private skeletal motion format.
 
 Usage with Blender Python: bake_dance_library.py manifest.json source pristine_resources output
 Keep the downloaded FBX files outside the application bundle.

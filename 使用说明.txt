@@ -8,8 +8,8 @@ Misaka · Conlin
 基础动作来自原桌宠及 Adobe Mixamo。内置舞蹈扩展的版本，可在「角色与动作」里按名称搜索舞蹈，例如 Flair。所有舞蹈均已适配内置角色骨架。
 制作素材目录 https://huggingface.co/datasets/Linzhan/Mixamo-Animations-Characters
 FBX 导入使用 ufbx，软件更新使用 Sparkle。许可证随包附带。
-更新项目 https://github.com/Conlin-Git/DeskMate
-手动更新清单 https://github.com/Conlin-Git/DeskMate/releases/latest/download/appcast.xml
+更新项目 https://github.com/Conlin-Git/Misaka
+手动更新清单 https://github.com/Conlin-Git/Misaka/releases/latest/download/appcast.xml
 
 桌面播放：默认待机，每 15 秒从当前角色已设置的动作中随机播放一次。在菜单栏选择具体动作会持续循环，切回「自动 · 待机与随机动作」后恢复待机。也可在「角色与动作 → 桌面播放」中设置，再点「放到桌面」。固定期间，点击宠物和提醒气泡都不会改变动作。misakapet://action/Run 固定跑步，misakapet://action/auto 恢复自动。
 

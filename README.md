@@ -44,7 +44,7 @@ Misaka 是一款 macOS 菜单栏桌宠。打开应用，穿着常盘台校服的
 
 ## 安装与构建
 
-支持 **Apple 芯片 Mac、macOS 13 或更高版本**。下载已发布版本，解压后将应用移入「应用程序」并打开。「通用设置」可管理登录启动，菜单栏和「关于 Misaka」可手动检查更新。[GitHub Releases](https://github.com/Conlin-Git/DeskMate/releases)
+支持 **Apple 芯片 Mac、macOS 13 或更高版本**。下载已发布版本，解压后将应用移入「应用程序」并打开。「通用设置」可管理登录启动，菜单栏和「关于 Misaka」可手动检查更新。[GitHub Releases](https://github.com/Conlin-Git/Misaka/releases)
 
 本页截图对应主分支中的 Misaka。要运行该版本，在已安装 Xcode 的 Mac 上检出仓库，然后执行：
 
@@ -53,7 +53,7 @@ Misaka 是一款 macOS 菜单栏桌宠。打开应用，穿着常盘台校服的
 open Build/Misaka.app
 ```
 
-首次构建会从 v2.0.0 发布包提取基础动作与道具，并校验 SHA-256。新版角色的网格、蒙皮权重和贴图随源码提供。已有该版本 ZIP 时，可设置 `DESKMATE_ASSET_ZIP` 指向本地文件进行离线构建。
+首次构建会从 v2.0.0 发布包提取基础动作与道具，并校验 SHA-256。新版角色的网格、蒙皮权重和贴图随源码提供。已有该版本 ZIP 时，可设置 `MISAKA_ASSET_ZIP` 指向本地文件进行离线构建。
 
 舞蹈扩展的素材清单位于 `Assets/mixamo-dances.json`。用 Python 下载本地制作素材，再用已安装 Blender `bpy` 的 Python 环境烘焙。第二条命令使用 v2.0.0 解压后原始的 `桌伴.app/Contents/Resources` 目录。
 

@@ -44,7 +44,7 @@
 	<key>SUEnableAutomaticChecks</key>
 	<false/>
 	<key>SUFeedURL</key>
-	<string>https://github.com/Conlin-Git/DeskMate/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/Conlin-Git/Misaka/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>ZTLU/Hb3hkJqDbqQWzT+2NbOBYkgGLgUlNZaDqvL2oE=</string>
 </dict>

@@ -4,7 +4,7 @@ func checkReminderPlans(in directory:URL)throws {
     let legacy=try JSONDecoder().decode(PetTask.self,from:Data("{\"id\":\"legacy\",\"title\":\"喝水\",\"due\":0,\"done\":false,\"delivered\":false}".utf8))
     try check(!legacy.isAlarm && legacy.reminder==nil && legacy.reminderDuration==15 && legacy.reminderPending,"旧提醒无需迁移即可读取")
     try check(ReminderPlan.durations==[5,15,25,35,45,55,60],"提醒时长档位")
-    let prefs=UserDefaults(suiteName:"local.deskmate.tests.reminders.\(UUID())")!
+    let prefs=UserDefaults(suiteName:"local.misaka.tests.reminders.\(UUID())")!
     let location=directory.appendingPathComponent("reminders-\(UUID())")
     let library=try Library(directory:location,defaults:prefs)
     let reminder=Reminders(library)

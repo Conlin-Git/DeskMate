@@ -328,7 +328,7 @@ do {
     native.apply()
     try check(applied,"应用时传递预览中的模型和草稿")
     let removalDirectory=out.appendingPathComponent("role-removal-\(UUID())")
-    let removalPrefs=UserDefaults(suiteName:"local.deskmate.tests.roles.\(UUID())")!
+    let removalPrefs=UserDefaults(suiteName:"local.misaka.tests.roles.\(UUID())")!
     let modelLibrary=try Library(directory:removalDirectory,defaults:removalPrefs)
     var original=Profile.original
     original.yaw=0.42

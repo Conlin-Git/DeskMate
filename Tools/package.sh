@@ -8,7 +8,7 @@ signer="${SPARKLE_SIGN_UPDATE:-sign_update}"
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 build=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
 name="Misaka-${version}.zip"
-base="${DESKMATE_ASSET_BASE:-https://github.com/Conlin-Git/DeskMate/releases/download/v$version}"
+base="${MISAKA_ASSET_BASE:-https://github.com/Conlin-Git/Misaka/releases/download/v$version}"
 mkdir -p "$out"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$out/$name"
 sig=$("$signer" --account Conlin-DeskMate -p "$out/$name")
