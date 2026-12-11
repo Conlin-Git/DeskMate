@@ -31,7 +31,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='新增换装：上衣、下装、袜子、鞋子和饰品可分别更换，支持导入服装模型、贴图层和饰品模型。服装自动跟随全部动作并隐藏被盖住的身体，已绑骨的服装保留自带权重，贴合结果会缓存。裙摆和头发加入弹簧骨骼，跟随动作自然摆动。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='人物不再自动在桌面上横向小跑，跳到窗口上坐一会儿仍可在设置中开关。包含 2.0.21 的换装、服装模型、饰品与裙摆头发弹簧骨骼。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})
