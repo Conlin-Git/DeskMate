@@ -21,7 +21,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='「角色与动作」支持移除导入的 FBX 角色。应用内的导入副本移到废纸篓，源文件保留。移除正在桌面使用的导入角色时，自动切回内置 Misaka。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='项目正式更名为 Misaka，仓库与应用内链接同步更新。应用数据目录改为 Misaka，旧 DeskMate 数据目录不再读取。FBX 导入的待机姿势标记同时兼容旧名称。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})
