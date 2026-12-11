@@ -221,6 +221,11 @@ final class Character {
     let spineIndex: Int
     private var lastPose: [Transform] = []
     private var seatVertices: Data?
+    /// The body texture and its untouched material; outfits paint over copies of both.
+    private(set) var textureURL: URL?
+    private var bodyMaterial: SCNMaterial?
+    /// The unfiltered body geometry; outfits hide covered triangles on copies of it.
+    private(set) var bodySource: SCNGeometry?
     private lazy var skirtArms: [(side: Float, arm: Int, elbow: Int, wrist: Int, handPoints: [Int], thigh: Int, knee: Int)] = {
         let indices = Dictionary(uniqueKeysWithValues: info.bones.enumerated().map { ($0.element.name,$0.offset) })
         return [("Left",Float(1)),("Right",Float(-1))].compactMap { side, sign in
@@ -320,6 +325,8 @@ final class Character {
                 mat.diffuse.contentsTransform=SCNMatrix4MakeScale(1,-1,1)
                 mat.diffuse.wrapS = .repeat; mat.diffuse.wrapT = .repeat
                 mat.diffuse.mipFilter = .linear
+                textureURL = resources.appendingPathComponent("uniform.jpg")
+                bodyMaterial = mat
             } else if mesh.name == "chair" {
                 mat.diffuse.contents = NSColor(srgbRed:0.51,green:0.33,blue:0.22,alpha:1)
             } else { mat.diffuse.contents = NSColor(calibratedRed:0.84,green:0.57,blue:0.19,alpha:1) }
@@ -337,6 +344,7 @@ final class Character {
             }
             let geometry = SCNGeometry(sources:sources,elements:elements)
             geometry.materials = materials
+            if mesh.name == "character" { bodySource = geometry }
             silhouette.addMesh(vertices:shaped,triangles:silhouetteTriangles,weights:weights,indices:ids,
                                inverses:(inverse+[inverse[headIndex]]).map { simd_float4x4($0.scnMatrix4Value) })
             let node = SCNNode(geometry:geometry)
@@ -352,6 +360,7 @@ final class Character {
         info=source.info; clips=source.clips; frames=source.frames; tangents=source.tangents
         rest=source.rest; spineIndex=source.spineIndex; actionGaze=source.actionGaze
         seatVertices=source.seatVertices
+        textureURL=source.textureURL; bodyMaterial=source.bodyMaterial; bodySource=source.bodySource
         bones=info.bones.map { joint in let node=SCNNode();node.name=joint.name;return node }
         head=bones[actionGaze.chain.last!]
         for (index,joint) in info.bones.enumerated() {
@@ -365,8 +374,8 @@ final class Character {
             face = decals
         }
         apply(rest)
-        for mesh in source.root.childNodes {
-            guard let skin=mesh.skinner, let geometry=skin.baseGeometry else {continue}
+        for mesh in source.root.childNodes where mesh.name != "garment" {
+            guard let skin=mesh.skinner, let geometry=mesh.name=="character" ? source.bodySource ?? skin.baseGeometry : skin.baseGeometry else {continue}
             let node=SCNNode(geometry:geometry)
             node.name=mesh.name
             node.skinner=SCNSkinner(baseGeometry:geometry,bones:bones+[eyes],
@@ -374,6 +383,23 @@ final class Character {
                 boneWeights:skin.boneWeights,boneIndices:skin.boneIndices)
             root.addChildNode(node)
         }
+    }
+    var bodyNode: SCNNode? { root.childNode(withName:"character",recursively:false) }
+    var bodyGeometry: SCNGeometry? { bodySource }
+    /// Views share the body geometry, so an outfit goes on a new geometry over the same vertex data:
+    /// its own materials, minus the triangles garments cover, and minus the skirt lining when the skirt is replaced.
+    func dress(_ texture: OutfitTexture?, hidden: IndexSet = [], hidesLining: Bool = false) {
+        guard let node = bodyNode, let skin = node.skinner, let original = bodySource, let body = bodyMaterial,
+              !original.elements.isEmpty else { return }
+        var elements = original.elements, materials = original.materials
+        materials[0] = OutfitPainter.dress(body,with:texture)
+        if !hidden.isEmpty { elements[0] = MeshReader.element(elements[0],removing:hidden) }
+        if hidesLining && elements.count > 1 { elements = [elements[0]]; materials = [materials[0]] }
+        let geometry = SCNGeometry(sources:original.sources,elements:elements)
+        geometry.materials = materials
+        node.geometry = geometry
+        node.skinner = SCNSkinner(baseGeometry:geometry,bones:skin.bones,boneInverseBindTransforms:skin.boneInverseBindTransforms,
+                                  boneWeights:skin.boneWeights,boneIndices:skin.boneIndices)
     }
     // Extra clips decode on demand. A small cache keeps the playing clip and the
     // next dance, which loads in the background before the current one ends.

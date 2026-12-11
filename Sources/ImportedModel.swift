@@ -17,6 +17,11 @@ final class ImportedModel {
     var mapping:[String:Int]=[:]
     private var pairs:[(source:Int,target:Int,offset:simd_quatf)]=[]
     private var hip:(source:Int,target:Int,start:SIMD3<Float>,reference:Float,ratio:Float)?
+    /// Every part with its untouched geometry and material; textured ones can be painted.
+    struct Part { let name:String, node:SCNNode, geometry:SCNGeometry, material:SCNMaterial, texture:URL? }
+    private(set) var parts:[Part]=[]
+    var surfaces:[(name:String,node:SCNNode,texture:URL)] {parts.compactMap {p in p.texture.map {(p.name,p.node,$0)}}}
+    var skinnedParts:[Part] {parts.filter {$0.node.skinner != nil}}
     static let required=["Hips","Head","LeftArm","LeftForeArm","RightArm","RightForeArm","LeftUpLeg","LeftLeg","RightUpLeg","RightLeg"]
     static let roles=["Hips","Spine","Spine1","Spine2","Neck","Head"]+["Left","Right"].flatMap { side in ["Shoulder","Arm","ForeArm","Hand","UpLeg","Leg","Foot","ToeBase"].map {side+$0} }
     var canAnimate:Bool { info.parts.contains(where:{$0.skin}) && Self.required.allSatisfy {mapping[$0] != nil} }
@@ -56,12 +61,28 @@ final class ImportedModel {
             geo.materials=[mat];let n=SCNNode(geometry:geo)
             if part.skin {n.skinner=SCNSkinner(baseGeometry:geo,bones:nodes,boneInverseBindTransforms:inverse,boneWeights:source(try read("weight",part.vertices*16),.boneWeights,4,0,16),boneIndices:source(try read("bone",part.vertices*8),.boneIndices,4,0,8,2,false))}
             skeleton.addChildNode(n)
+            parts.append(Part(name:part.name,node:n,geometry:geo,material:mat,
+                              texture:mat.diffuse.contents is NSImage ? directory.appendingPathComponent(part.texture):nil))
         }
         height=high.y-low.y
         guard height.isFinite,height>0.00001 else {throw PetError("角色没有有效高度")}
         let scale=1.25/height
         root.simdScale=SIMD3(repeating:scale);root.simdPosition = -SIMD3((low.x+high.x)/2,low.y,(low.z+high.z)/2)*scale
         top.simdPosition=SIMD3((low.x+high.x)/2,high.y,(low.z+high.z)/2);skeleton.addChildNode(top)
+    }
+    /// Paints each named part and hides covered triangles; everything else returns to its original state.
+    func dress(_ textures:[String:OutfitTexture],hidden:[String:IndexSet]=[:]) {
+        for part in parts {
+            var elements=part.geometry.elements
+            if let set=hidden[part.name],!set.isEmpty,!elements.isEmpty {elements[0]=MeshReader.element(elements[0],removing:set)}
+            let geometry=SCNGeometry(sources:part.geometry.sources,elements:elements)
+            geometry.materials=[OutfitPainter.dress(part.material,with:textures[part.name])]
+            part.node.geometry=geometry
+            if let skin=part.node.skinner {
+                part.node.skinner=SCNSkinner(baseGeometry:geometry,bones:skin.bones,boneInverseBindTransforms:skin.boneInverseBindTransforms,
+                                             boneWeights:skin.boneWeights,boneIndices:skin.boneIndices)
+            }
+        }
     }
     static func canonical(_ name:String)->String {
         var n=(name.components(separatedBy:":").last ?? name).lowercased().replacingOccurrences(of:"mixamorig",with:"")

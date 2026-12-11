@@ -413,5 +413,11 @@ do {
     print("第六阶段通过：动作压缩往返、附加动作的平滑插值、预读与坐面高度。")
     try checkInteraction(c,resources:Bundle.main.resourceURL!,defaults:prefs)
     print("第七阶段通过：部位判断、甩动、久坐与离开、专注计时、URL 指令、走动轨迹、窗口落座与新设置。")
+    try checkWardrobe(view,library:lib,scratch:out)
+    print("第八阶段通过：服饰导入与校验、贴图层、遮罩改色、面料法线、饰品挂骨、UV 模板与脱下还原。")
+    try checkGarments(view,library:lib,scratch:out)
+    print("第九阶段通过：直筒裤与上衣的导入、权重继承、裙子替换、身体遮挡、全部动作跟随、自带权重、贴合缓存、FBX 服装、导入角色与脱下还原。")
+    try checkSprings(view)
+    print("第十阶段通过：裙摆与头发弹簧骨骼在全部动作中稳定、会摆动、能回正，且不比动画更穿模。")
     print("PASS")
 } catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}

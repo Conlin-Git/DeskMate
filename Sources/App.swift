@@ -344,7 +344,8 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     }
     private func apply(_ p:Profile,model:ImportedModel?) {
         if occasion == .click { clearTransient() }
-        view.show(model,profile:p);library.save(p);library.select(p.id)
+        view.show(model,profile:p);view.dress(p.outfit,items:library.wardrobe(p.id))
+        library.save(p);library.select(p.id)
         if let key=p.pinnedAction,let action=PetAction(rawValue:key),view.animated {
             play(action,repeating:true)
         } else {

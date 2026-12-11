@@ -23,6 +23,11 @@ final class Studio:ObservableObject {
         }
     }
     @Published var action="Waving"
+    /// 0 shows the action library, 1 the wardrobe.
+    @Published var pane=0
+    @Published private(set) var wardrobe:[WardrobeItem]=[]
+    /// How the preview fitted each worn garment.
+    @Published private(set) var garmentStatus:[String:String]=[:]
     @Published var tab:Int {didSet {if tab==0 {openPreview()}}}
     var onApply:((Profile,ImportedModel?)->Void)?
     var onActiveProfileRemoved:((Profile)->Void)?
@@ -38,12 +43,110 @@ final class Studio:ObservableObject {
         view.preview=true
         view.onCamera={ [weak self] yaw in self?.previewYaw=yaw }
         view.onAction={ [weak self] a in self?.play(a.rawValue) }
+        view.onDressed={ [weak self,weak view] in self?.garmentStatus=view?.garmentStatus ?? [:] }
         preview=view
         choose(draft)
     }
     private func display(_ profile:Profile,model:ImportedModel?) {
         preview?.show(model,profile:profile)
         draft=profile;loading=false
+        wardrobe=library.wardrobe(profile.id)
+        dressPreview()
+    }
+    // MARK: Wardrobe
+    private func dressPreview() {preview?.dress(draft.outfit,items:wardrobe)}
+    func worn(_ slot:WardrobeSlot)->String? {draft.outfit?.worn[slot.rawValue]}
+    func wear(_ id:String?,in slot:WardrobeSlot) {
+        var outfit=draft.outfit ?? Outfit()
+        outfit.worn[slot.rawValue]=id
+        draft.outfit=outfit
+        dressPreview()
+    }
+    func wearing(_ id:String)->Bool {draft.outfit?.accessories.contains(id) ?? false}
+    func setAccessory(_ id:String,on:Bool) {
+        var outfit=draft.outfit ?? Outfit()
+        outfit.accessories.removeAll {$0==id}
+        if on {outfit.accessories.append(id)}
+        draft.outfit=outfit
+        dressPreview()
+    }
+    /// Saves an edited item and shows the change on the preview.
+    func update(_ item:WardrobeItem) {
+        guard let index=wardrobe.firstIndex(where:{$0.id==item.id}),wardrobe[index] != item else {return}
+        do {try library.save(item)} catch {library.error="无法保存服饰。"+error.localizedDescription;return}
+        wardrobe[index]=item
+        dressPreview()
+    }
+    func importWardrobe(_ kind:WardrobeImport) {
+        let picker=NSOpenPanel();picker.allowsMultipleSelection=false
+        switch kind {
+        case .folder:
+            picker.canChooseDirectories=true;picker.canChooseFiles=false;picker.prompt="导入服饰"
+            picker.message="选择包含 item.json 的服饰文件夹"
+        case .overlay,.mask:
+            picker.allowedContentTypes=[.png,.tiff,.jpeg];picker.prompt="导入"
+            picker.message="图片要按当前角色的 UV 布局绘制，可先导出 UV 模板"
+        case .garment:
+            picker.allowedContentTypes=GarmentMesh.fileTypes.compactMap {UTType(filenameExtension:$0)};picker.prompt="导入服装"
+            picker.message="服装要围着导出的身体模型建模，单位为米、Y 轴朝上"
+        case .model:
+            picker.allowedContentTypes=["usdz","usda","usdc","usd","scn","dae","obj"].compactMap {UTType(filenameExtension:$0)}
+            picker.prompt="导入饰品"
+        }
+        guard picker.runModal() == .OK,let url=picker.url else {return}
+        do {
+            let item=try library.importWardrobe(url,as:kind,profile:draft.id)
+            wardrobe.append(item)
+            if item.isAccessory {setAccessory(item.id,on:true)} else {wear(item.id,in:item.spec.slot)}
+        } catch {library.error="导入服饰失败。"+error.localizedDescription}
+    }
+    func removeWardrobe(_ item:WardrobeItem) {
+        do {try library.trashWardrobe(item)} catch {library.error="无法移除服饰。"+error.localizedDescription;return}
+        wardrobe.removeAll {$0.id==item.id}
+        if var outfit=draft.outfit {
+            outfit.worn=outfit.worn.filter {$0.value != item.id}
+            outfit.accessories.removeAll {$0==item.id}
+            draft.outfit=outfit
+        }
+        dressPreview()
+    }
+    func exportTemplate(part:String?) {
+        guard let preview,let image=preview.uvTemplate(part:part) else {library.error="当前角色没有可绘制的贴图。";return}
+        let panel=NSSavePanel();panel.allowedContentTypes=[.png]
+        panel.nameFieldStringValue="\(draft.name)\(part.map {"-"+$0} ?? "")-UV模板.png"
+        guard panel.runModal() == .OK,let url=panel.url else {return}
+        do {try OutfitPainter.writePNG(image,to:url)} catch {library.error=error.localizedDescription}
+    }
+    /// The body in its bind pose, for modelling garments around it.
+    func exportBody() {
+        guard let preview,!preview.bodyParts.isEmpty else {library.error="当前角色没有可导出的蒙皮身体。";return}
+        let panel=NSSavePanel();panel.allowedContentTypes=[UTType(filenameExtension:"obj") ?? .data]
+        panel.nameFieldStringValue="\(draft.name)-身体.obj"
+        guard panel.runModal() == .OK,let url=panel.url else {return}
+        var text="# Misaka body in bind pose. Metres, Y up, facing +Z. Model garments around it.\n"
+        var offset=1
+        for part in preview.bodyParts {
+            guard let p=part.geometry.sources(for:.vertex).first,let element=part.geometry.elements.first else {continue}
+            let points=MeshReader.vectors(p)
+            let normals=part.geometry.sources(for:.normal).first.map(MeshReader.vectors) ?? []
+            let uvs=part.geometry.sources(for:.texcoord).first.map(MeshReader.vectors) ?? []
+            text+="o \(part.name)\n"
+            for v in points {text+="v \(v.x) \(v.y) \(v.z)\n"}
+            for v in uvs {text+="vt \(v.x) \(v.y)\n"}
+            for v in normals {text+="vn \(v.x) \(v.y) \(v.z)\n"}
+            let indices=MeshReader.indices(element)
+            for t in 0..<indices.count/3 {
+                let c=(0..<3).map {Int(indices[t*3+$0])+offset}
+                text+="f "+c.map {i in uvs.isEmpty ? "\(i)//\(i)":"\(i)/\(i)/\(i)"}.joined(separator:" ")+"\n"
+            }
+            offset+=points.count
+        }
+        do {try text.write(to:url,atomically:true,encoding:.utf8)} catch {library.error=error.localizedDescription}
+    }
+    func revealWardrobe() {
+        let folder=library.wardrobeFolder(draft.id)
+        try? FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        NSWorkspace.shared.activateFileViewerSelecting([folder])
     }
     func choose(_ profile:Profile) {
         let request=UUID()
@@ -137,7 +240,12 @@ struct SettingsView:View {
                     HStack(alignment:.top,spacing:16){
                         characterColumn(preview).frame(width:250)
                         Divider()
-                        ActionStudio(studio:studio,animated:preview.animated)
+                        VStack(alignment:.leading,spacing:10) {
+                            Picker("",selection:$studio.pane) {Text("动作").tag(0);Text("服装").tag(1)}
+                                .pickerStyle(.segmented).labelsHidden().frame(width:180)
+                            if studio.pane==0 {ActionStudio(studio:studio,animated:preview.animated)}
+                            else {WardrobeStudio(studio:studio,bones:preview.accessoryBones,parts:preview.paintableParts,hasSkirt:preview.hasSkirt)}
+                        }
                     }.disabled(studio.loading).overlay {if studio.loading {ProgressView("正在载入角色…")}}
                 } else {Color.clear}
             }.padding(18).tabItem{Label("角色与动作",systemImage:"figure.stand")}.tag(0)

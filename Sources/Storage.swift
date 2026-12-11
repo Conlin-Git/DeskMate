@@ -15,6 +15,7 @@ struct Profile: Codable, Identifiable {
         return PetAction(rawValue:slots[reminder])
     }
     var reminder=7, yaw:Float=0, zoom:Double=1, mapping:[String:Int]=[:]
+    var outfit:Outfit?
     static let original=Profile(id:"original",name:"御坂美琴")
 }
 enum DesktopSize {

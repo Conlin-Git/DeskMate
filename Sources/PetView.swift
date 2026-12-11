@@ -1,5 +1,6 @@
 import AppKit
 import SceneKit
+import os
 
 final class PetView: SCNView {
     let player: Player
@@ -36,6 +37,7 @@ final class PetView: SCNView {
         player.character.look(.zero)
         imported?.root.removeFromParentNode()
         imported=model
+        undress()
         player.character.root.isHidden=model != nil
         if let model {
             scene?.rootNode.addChildNode(model.root)
@@ -44,7 +46,127 @@ final class PetView: SCNView {
         }
         slots=profile.slots.compactMap{PetAction(rawValue:$0)}
         yaw=profile.yaw;updateCamera()
+        buildSprings()
         setAccessibilityLabel(profile.name+"，点击播放动作")
+    }
+    // MARK: Outfit
+    private var outfitKey:String?
+    private var dressedKey:String?
+    /// The last requested outfit is fully on: painted, fitted and attached.
+    var outfitSettled:Bool {outfitKey != nil && dressedKey==outfitKey}
+    private var outfitJob=0
+    private var accessoryNodes:[SCNNode]=[]
+    /// Painting runs one job at a time; a job that is no longer the latest is skipped.
+    private static let painter=DispatchQueue(label:"misaka.outfit",qos:.userInitiated)
+    private let latestPaint=OSAllocatedUnfairLock(initialState:0)
+    private func undress() {
+        outfitKey=nil;outfitJob+=1
+        let job=outfitJob;latestPaint.withLock {$0=job}
+        accessoryNodes.forEach {$0.removeFromParentNode()};accessoryNodes=[]
+        garmentNodes.forEach {$0.removeFromParentNode()};garmentNodes=[]
+    }
+    /// Bone roles that accessories can follow on the character shown now.
+    var accessoryBones:[String] {WardrobeBones.roles.filter {bone($0) != nil}}
+    private func bone(_ role:String)->SCNNode? {
+        if let imported {return imported.mapping[role].map {imported.nodes[$0]}}
+        return player.character.bones.first {$0.name=="mixamorig:"+role}
+    }
+    /// The textured surfaces of the character shown now: part name, texture and unfiltered geometry.
+    private var paintableSurfaces:[(part:String,texture:URL,geometry:SCNGeometry?)] {
+        if let imported {return imported.parts.compactMap {p in p.texture.map {(p.name,$0,p.geometry)}}}
+        guard let url=player.character.textureURL else {return []}
+        return [("character",url,player.character.bodySource)]
+    }
+    var paintableParts:[String] {paintableSurfaces.map(\.part)}
+    /// Skinned body parts of the character shown now, unfiltered, all driven by one bone list.
+    var bodyParts:[(name:String,node:SCNNode,geometry:SCNGeometry,skin:SCNSkinner)] {
+        if let imported {return imported.skinnedParts.compactMap {p in p.node.skinner.map {(p.name,p.node,p.geometry,$0)}}}
+        guard let node=player.character.bodyNode,let skin=node.skinner,let geometry=player.character.bodySource else {return []}
+        return [("character",node,geometry,skin)]
+    }
+    /// The original clothing has skirt bones that a garment can replace.
+    var hasSkirt:Bool {bodyParts.first?.skin.bones.contains {GarmentFitter.isSkirtBone($0.name)} ?? false}
+    private var garmentNodes:[SCNNode]=[]
+    /// How each worn garment was fitted, by item id.
+    private(set) var garmentStatus:[String:String]=[:]
+    var onDressed:(()->Void)?
+    /// Puts on the outfit: accessories at once; painted layers and fitted garments after the work off the main thread.
+    func dress(_ outfit:Outfit?,items:[WardrobeItem]) {
+        let worn=(outfit ?? Outfit()).resolve(items)
+        accessoryNodes.forEach {$0.removeFromParentNode()};accessoryNodes=[]
+        for item in worn.accessories {
+            guard let url=item.file(item.spec.model),let joint=bone(item.spec.bone ?? "Head"),
+                  let prototype=WardrobeModels.load(url) else {continue}
+            // Cancel the bone's own scale so offsets and size read in character metres.
+            let m=joint.simdWorldTransform
+            let s=max(0.000001,simd_length(SIMD3(m.columns.0.x,m.columns.0.y,m.columns.0.z)))
+            let p=item.spec.position ?? [],r=item.spec.rotation ?? []
+            func axis(_ a:[Float],_ i:Int)->Float {a.indices.contains(i) && a[i].isFinite ? a[i]:0}
+            let holder=SCNNode();holder.name="accessory"
+            holder.simdPosition=SIMD3(axis(p,0),axis(p,1),axis(p,2))/s
+            holder.simdEulerAngles=SIMD3(axis(r,0),axis(r,1),axis(r,2))*(.pi/180)
+            let scale=item.spec.scale.flatMap {$0.isFinite && $0>0 ? $0:nil} ?? 1
+            holder.simdScale=SIMD3(repeating:scale/s)
+            holder.addChildNode(prototype.clone())
+            joint.addChildNode(holder);accessoryNodes.append(holder)
+        }
+        let surfaces=paintableSurfaces
+        var groups:[String:[WardrobeItem]]=[:]
+        if let first=surfaces.first {
+            for item in worn.layers {
+                let part=item.spec.part.flatMap {p in surfaces.contains {$0.part==p} ? p:nil} ?? first.part
+                groups[part,default:[]].append(item)
+            }
+        }
+        let target=imported.map {"\(ObjectIdentifier($0))"} ?? "builtin"
+        let layerKey=groups.keys.sorted().map {$0+":"+groups[$0]!.map(\.textureKey).joined(separator:",")}.joined(separator:";")
+        let garmentKey=worn.garments.map {$0.fitKey+"/"+$0.lookKey}.joined(separator:";")
+        let key=target+"#"+layerKey+"#"+garmentKey
+        needsDisplay=true
+        guard key != outfitKey else {return}
+        outfitKey=key;outfitJob+=1
+        let job=outfitJob,model=imported,latest=latestPaint
+        latest.withLock {$0=job}
+        let work=surfaces.compactMap {s in groups[s.part].map {(s.part,s.texture,$0)}}
+        let bodies=bodyParts
+        let body=GarmentBody(key:target,parts:bodies.map {($0.geometry,$0.skin)})
+        let garments=worn.garments
+        Self.painter.async { [weak self] in
+            guard self != nil,latest.withLock({$0})==job else {return}
+            var painted:[String:OutfitTexture]=[:]
+            for (part,url,layers) in work {painted[part]=OutfitPainter.paint(base:url,layers:layers)}
+            let dressed=garments.compactMap {GarmentLibrary.shared.dressed($0,on:body)}
+            DispatchQueue.main.async { [weak self] in
+                guard let self,self.outfitJob==job,self.imported===model else {return}
+                var hidden=[Int:IndexSet]()
+                for garment in dressed { for (part,set) in garment.fit.hidden {hidden[part,default:[]].formUnion(set)} }
+                let lining=dressed.contains {$0.fit.hidesLining}
+                if let model {
+                    let names=model.skinnedParts.map(\.name)
+                    model.dress(painted,hidden:Dictionary(uniqueKeysWithValues:hidden.compactMap {k,v in names.indices.contains(k) ? (names[k],v):nil}))
+                } else {
+                    self.player.character.dress(painted["character"],hidden:hidden[0] ?? [],hidesLining:lining)
+                }
+                self.dressedKey=key
+                self.garmentStatus=Dictionary(dressed.map {($0.item,$0.fit.status)},uniquingKeysWith:{a,_ in a})
+                self.garmentNodes.forEach {$0.removeFromParentNode()};self.garmentNodes=[]
+                if let first=self.bodyParts.first,let parent=first.node.parent {
+                    for garment in dressed {
+                        let node=garment.fit.makeNode(bones:first.skin.bones,inverses:first.skin.boneInverseBindTransforms ?? []) {part in
+                            garment.materials[ObjectIdentifier(part.material)] ?? part.material
+                        }
+                        parent.addChildNode(node);self.garmentNodes.append(node)
+                    }
+                }
+                self.needsDisplay=true
+                self.onDressed?()
+            }
+        }
+    }
+    func uvTemplate(part:String?)->CGImage? {
+        let surfaces=paintableSurfaces
+        guard let surface=surfaces.first(where:{$0.part==part}) ?? surfaces.first,let geometry=surface.geometry else {return nil}
+        return OutfitPainter.template(geometry:geometry,base:surface.texture)
     }
     func tick(_ time:Double) {
         guard animated else{return}
@@ -73,7 +195,27 @@ final class PetView: SCNView {
             flickEffect?.update(clipTime:time,camera:cameraNode)
         } else { flickEffect?.hide() }
         imported?.apply(source:player.character)
+        springs?.update(time)
         needsDisplay=true
+    }
+    /// Secondary motion of the character shown now.
+    private(set) var springs:SpringRig?
+    private func buildSprings() {
+        let parts=bodyParts
+        guard let skin=parts.first?.skin,
+              let surfaces=GarmentLibrary.shared.bodySurfaces(GarmentBody(key:imported.map {"\(ObjectIdentifier($0))"} ?? "builtin",
+                                                                          parts:parts.map {($0.geometry,$0.skin)})) else {springs=nil;return}
+        let inverses=(skin.boneInverseBindTransforms ?? []).map {simd_float4x4($0.scnMatrix4Value)}
+        if imported != nil {
+            // Bones outside the mapped body keep the rotation they were imported with.
+            let rest=skin.bones.map(\.simdOrientation)
+            springs=SpringRig(bones:skin.bones,inverseBinds:inverses,surfaces:surfaces) {i in rest.indices.contains(i) ? rest[i]:nil}
+        } else {
+            springs=SpringRig(bones:skin.bones,inverseBinds:inverses,surfaces:surfaces) {[weak self] i in
+                guard let pose=self?.player.pose,pose.indices.contains(i) else {return nil}
+                return pose[i].rotation
+            }
+        }
     }
     var headPoint:NSPoint {
         let character = player.character
