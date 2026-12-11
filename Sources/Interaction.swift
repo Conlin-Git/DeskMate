@@ -133,15 +133,11 @@ enum PetCommand: Equatable {
     }
 }
 
-/// A trip of the pet window: a level stroll, or a hop along an arc.
+/// A trip of the pet window: a hop along an arc.
 struct PetTrip {
     let from: CGPoint, to: CGPoint, start: Double, duration: Double, arc: CGFloat
     var direction: CGFloat { to.x >= from.x ? 1 : -1 }
 
-    static func stroll(from: CGPoint, toX x: CGFloat, start: Double, speed: CGFloat) -> PetTrip {
-        let target = CGPoint(x:x,y:from.y)
-        return PetTrip(from:from,to:target,start:start,duration:Double(abs(x-from.x)/max(1,speed)),arc:0)
-    }
     static func hop(from: CGPoint, to: CGPoint, start: Double, height: CGFloat) -> PetTrip {
         let span = hypot(to.x-from.x,to.y-from.y)
         return PetTrip(from:from,to:to,start:start,duration:min(1.1,max(0.55,Double(span)/900)),

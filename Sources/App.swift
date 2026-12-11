@@ -21,7 +21,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private let calendarWatch = CalendarWatch()
     private var activity = ActivityMonitor()
     private var focus = FocusTimer()
-    private enum TripKind { case stroll, hopUp(window:Int, offset:CGFloat), hopDown }
+    private enum TripKind { case hopUp(window:Int, offset:CGFloat), hopDown }
     private var trip: (path:PetTrip, kind:TripKind)?
     private var perch: (window:Int, offset:CGFloat, until:Double, lostAt:Double?)?
     private var groundOrigin: NSPoint?
@@ -438,7 +438,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     }
     private func desktopTap(_ part: BodyPart = .body) {
         guard shownOnDesktop else {return}
-        if case .stroll? = trip?.kind { endTrip() }
         let acknowledging = !shownTasks.isEmpty || (occasion == nil && !hourlyMessage.isEmpty)
         if acknowledging {
             closeBubble()
@@ -787,25 +786,9 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     // MARK: Wandering and window perches
 
     private func wander(_ now: Double) -> Bool {
-        guard library.wander, shownOnDesktop, !quiet, perch == nil, !userHidden,
+        guard library.perch, shownOnDesktop, !quiet, perch == nil, !userHidden,
               shownTasks.isEmpty, hourlyMessage.isEmpty, pendingLine == nil else { return false }
-        let roll = Double.random(in:0..<1)
-        if roll < 0.06, library.perch, startPerch(now) { return true }
-        if roll < 0.18, startStroll(now) { return true }
-        return false
-    }
-    private func startStroll(_ now: Double) -> Bool {
-        guard let screen = petScreen?.visibleFrame else { return false }
-        let f = panel.frame
-        let low = screen.minX, high = screen.maxX-f.width
-        let room = (left: f.minX-low, right: high-f.minX)
-        let choices = [(CGFloat(-1),room.left),(CGFloat(1),room.right)].filter { $0.1 >= 100 }
-        guard let (direction,space) = choices.randomElement() else { return false }
-        let target = f.minX+direction*min(space,CGFloat.random(in:140...380))
-        trip = (PetTrip.stroll(from:f.origin,toX:target,start:now,speed:view.pointsPerUnit*1.1),.stroll)
-        view.heading = view.yaw+Float(direction)*1.2
-        play(.run,repeating:true)
-        return true
+        return Double.random(in:0..<1) < 0.06 && startPerch(now)
     }
     private func startPerch(_ now: Double) -> Bool {
         guard view.imported == nil, let seat = view.player.character.seatHeight, let window = WindowProbe.frontWindow(),
@@ -856,12 +839,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         guard current.path.done(at:now) else { return }
         trip = nil
         switch current.kind {
-        case .stroll:
-            view.heading = 0
-            view.player.returnToIdle(at:now)
-            nextAutoAction = now+15
-            groundOrigin = panel.frame.origin
-            savePosition()
         case .hopUp(let window,let offset):
             perch = (window,offset,now+Double.random(in:90...240),nil)
             if library.clickReplies, !quiet, occasion == nil, let line = book.pick(scene:"perch") { showLine(line,occasion:.click) }
@@ -877,9 +854,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         trip = nil
         let now = ProcessInfo.processInfo.systemUptime
         switch current.kind {
-        case .stroll:
-            view.heading = 0
-            view.player.returnToIdle(at:now)
         case .hopUp:
             view.player.character.chairHidden = false
             view.player.returnToIdle(at:now)

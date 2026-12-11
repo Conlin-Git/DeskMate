@@ -126,7 +126,6 @@ final class Library:ObservableObject {
     @Published var clickReplies: Bool { didSet { defaults.set(clickReplies,forKey:"clickReplies"); onCompanionChange?() } }
     // Interaction, health, focus and quiet-time preferences.
     @Published var touchReactions: Bool { didSet { defaults.set(touchReactions,forKey:"touchReactions") } }
-    @Published var wander: Bool { didSet { defaults.set(wander,forKey:"wander") } }
     @Published var perch: Bool { didSet { defaults.set(perch,forKey:"perch") } }
     @Published var sedentary: Bool { didSet { defaults.set(sedentary,forKey:"sedentary"); onActivityChange?() } }
     @Published var sedentaryMinutes: Int { didSet { defaults.set(sedentaryMinutes,forKey:"sedentaryMinutes"); onActivityChange?() } }
@@ -183,7 +182,6 @@ final class Library:ObservableObject {
             min(range.upperBound,max(range.lowerBound,defaults.object(forKey:key) as? Int ?? fallback))
         }
         touchReactions = flag("touchReactions",true)
-        wander = flag("wander",true)
         perch = flag("perch",true)
         sedentary = flag("sedentary",true)
         sedentaryMinutes = Self.sedentaryChoices.contains(defaults.integer(forKey:"sedentaryMinutes")) ? defaults.integer(forKey:"sedentaryMinutes") : 60

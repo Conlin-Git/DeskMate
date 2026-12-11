@@ -309,8 +309,6 @@ func checkInteraction(_ c: Character, resources: URL, defaults: UserDefaults) th
     } else { try check(false,"长文本说话指令") }
     try check(command("https://example.com/say?text=x") == nil,"只接受 misakapet 指令")
 
-    let stroll = PetTrip.stroll(from:CGPoint(x:100,y:10),toX:400,start:0,speed:150)
-    try check(stroll.duration == 2 && stroll.point(at:1) == CGPoint(x:250,y:10) && stroll.direction == 1 && stroll.done(at:2),"水平小跑")
     let hop = PetTrip.hop(from:.zero,to:CGPoint(x:300,y:400),start:0,height:60)
     try check(hop.point(at:hop.duration/2).y > 200 && hop.point(at:hop.duration) == CGPoint(x:300,y:400),"跳跃弧线落到目标")
     let screen = CGRect(x:0,y:0,width:1440,height:875)
@@ -343,13 +341,13 @@ func checkInteraction(_ c: Character, resources: URL, defaults: UserDefaults) th
     let prefs = UserDefaults(suiteName:"local.misaka.tests.interaction.\(UUID())")!
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("interaction-\(UUID())")
     let fresh = try Library(directory:folder,defaults:prefs)
-    try check(fresh.touchReactions && fresh.wander && fresh.perch && fresh.sedentary && fresh.sedentaryMinutes == 60 &&
+    try check(fresh.touchReactions && fresh.perch && fresh.sedentary && fresh.sedentaryMinutes == 60 &&
               fresh.focusMinutes == 25 && fresh.restMinutes == 5 && fresh.hideInFullScreen && fresh.quietInCalls &&
               !fresh.calendarAlerts && fresh.calendarLead == 10 && fresh.hotKeys && fresh.frameRate == FrameRatePolicy(),"新设置的默认值")
-    fresh.wander = false; fresh.sedentaryMinutes = 45; fresh.focusMinutes = 50; fresh.calendarLead = 15
+    fresh.perch = false; fresh.sedentaryMinutes = 45; fresh.focusMinutes = 50; fresh.calendarLead = 15
     fresh.frameRate = FrameRatePolicy(fixed:true,top:60)
     let reopened = try Library(directory:folder,defaults:prefs)
-    try check(!reopened.wander && reopened.sedentaryMinutes == 45 && reopened.focusMinutes == 50 && reopened.calendarLead == 15 &&
+    try check(!reopened.perch && reopened.sedentaryMinutes == 45 && reopened.focusMinutes == 50 && reopened.calendarLead == 15 &&
               reopened.frameRate == FrameRatePolicy(fixed:true,top:60),"新设置可持久保存")
     try? FileManager.default.removeItem(at:folder)
 }

@@ -334,8 +334,7 @@ struct SettingsView:View {
             }
             Section("互动") {
                 Toggle("摸头、握手、拖动时有反应", isOn:$library.touchReactions)
-                Toggle("偶尔在桌面上小跑", isOn:$library.wander)
-                Toggle("偶尔跳到当前窗口上坐一会儿", isOn:$library.perch).disabled(!library.wander)
+                Toggle("偶尔跳到当前窗口上坐一会儿", isOn:$library.perch)
                 Text("把文字拖到人物身上，每行会记成一条待办。").font(.caption).foregroundStyle(.secondary)
             }
             Section("专注与健康") {
