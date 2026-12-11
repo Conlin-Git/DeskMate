@@ -4,7 +4,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 app="${1:-$PWD/Build/Misaka.app}"
 out="${2:-$PWD/Build/Release}"
-signer="${SPARKLE_SIGN_UPDATE:-sign_update}"
+# Sparkle's sign_update: $SPARKLE_SIGN_UPDATE, then PATH, then the fixed tools folder.
+signer="${SPARKLE_SIGN_UPDATE:-}"
+if [[ -z "$signer" ]]; then
+    for candidate in "$(command -v sign_update || true)" "$HOME/Library/Developer/Sparkle/bin/sign_update"; do
+        if [[ -n "$candidate" && -x "$candidate" ]]; then signer="$candidate"; break; fi
+    done
+fi
+if [[ -z "$signer" || ! -x "$signer" ]]; then
+    echo "找不到 Sparkle 的 sign_update。请把 Sparkle 2.7.1 发布包（https://github.com/sparkle-project/Sparkle/releases/tag/2.7.1）里的 bin 目录放到 ~/Library/Developer/Sparkle/bin，或用 SPARKLE_SIGN_UPDATE 指定路径。" >&2
+    exit 1
+fi
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 build=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
 name="Misaka-${version}.zip"
