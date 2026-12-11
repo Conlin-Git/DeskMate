@@ -21,7 +21,7 @@ X.register_namespace('sparkle',ns)
 rss=X.Element('rss',version='2.0');channel=X.SubElement(rss,'channel')
 X.SubElement(channel,'title').text='Misaka';item=X.SubElement(channel,'item')
 X.SubElement(item,'title').text='Misaka '+version
-X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='动作全部汉化并按十个类别浏览，角色与动作页、菜单和设置精简，待机时降低帧率，舞蹈中手臂穿入身体的情况大幅减少。'
+X.SubElement(item,'description',{'{'+ns+'}format':'plain-text'}).text='120Hz 屏幕上动作可达 120 帧，可在设置中选择自适应或固定帧率。新增摸头、拖动、桌面小跑和坐到窗口上等互动，以及久坐提醒、专注计时、全屏与通话时勿扰、拖入文字记待办、日程提醒和全局快捷键。动作包体积大幅缩小，并包含 2.0.19 的动作汉化分类与设置精简。'
 for key,value in [('version',build),('shortVersionString',version),('minimumSystemVersion','13.0')]:
     X.SubElement(item,'{'+ns+'}'+key).text=value
 X.SubElement(item,'enclosure',{'url':base+'/'+name,'type':'application/octet-stream','length':str((pathlib.Path(out)/name).stat().st_size),'{'+ns+'}edSignature':signature})
