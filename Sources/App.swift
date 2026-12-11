@@ -439,7 +439,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             reminderEnds[task.id]=now+Double(task.reminderDuration)
         }
         let preferred=tasks.lazy.compactMap { $0.reminder?.action.flatMap(PetAction.init(rawValue:)) }.first
-        if let action=preferred ?? activeProfile.reminderAction {play(action)}
+        if let action=preferred ?? library.defaultReminderAction {play(action)}
         words.tasks[first.id]=""
         speech.enqueue(PetSpeech.taskIntro+first.title,from:.task(first.id),within:Double(first.reminderDuration)-0.4)
     }
@@ -487,7 +487,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             if shownTasks.isEmpty && session.available {
                 words.message = ""
                 speech.enqueue(message,from:.hourly)
-                if let action=activeProfile.reminderAction {play(action)}
+                if let action=library.defaultReminderAction {play(action)}
             }
         }
         presentReminders(fresh)

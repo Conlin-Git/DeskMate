@@ -108,13 +108,12 @@ final class Studio:ObservableObject {
     func removeFromRotation(_ key:String) {
         if let index=draft.slots.firstIndex(of:key) {removeFromRotation(at:index)}
     }
-    /// Removes a slot and closes the gap, keeping the reminder on the same action.
+    /// Removes a slot and closes the gap.
     func removeFromRotation(at index:Int) {
         guard draft.slots.indices.contains(index) else {return}
         var next=draft
         next.slots.remove(at:index)
         next.slots.append("")
-        if next.reminder==index {next.reminder = -1} else if next.reminder>index {next.reminder-=1}
         draft=next
     }
     func apply(){guard !loading,let preview else{return};onApply?(draft,preview.imported)}
@@ -261,18 +260,12 @@ private struct ActionStudio:View {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum:108),spacing:6)],alignment:.leading,spacing:6) {
                         ForEach(rotation,id:\.offset) {slot in
                             RotationChip(title:PetAction(rawValue:slot.element)?.title ?? slot.element,
-                                         remind:studio.draft.reminder==slot.offset,
                                          play:{studio.play(slot.element)},remove:{studio.removeFromRotation(at:slot.offset)})
                         }
                     }
                 }.frame(maxHeight:84)
             }
             HStack {
-                Picker("提醒时播放",selection:Binding(get:{rotation.contains {$0.offset==studio.draft.reminder} ? studio.draft.reminder:-1},
-                                                set:{studio.draft.reminder=$0})) {
-                    Text("不播放").tag(-1)
-                    ForEach(rotation,id:\.offset) {slot in Text(PetAction(rawValue:slot.element)?.title ?? slot.element).tag(slot.offset)}
-                }.fixedSize()
                 Spacer()
                 if let pinned=studio.draft.pinnedAction.flatMap(PetAction.init(rawValue:)) {
                     Label("固定：\(pinned.title)",systemImage:"pin.fill").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -318,11 +311,10 @@ private struct ActionRow:View {
 }
 
 private struct RotationChip:View {
-    let title:String, remind:Bool
+    let title:String
     let play:()->Void, remove:()->Void
     var body:some View {
         HStack(spacing:4) {
-            if remind {Image(systemName:"bell.fill").imageScale(.small).foregroundStyle(.secondary).help("提醒时播放")}
             Button(action:play) {Text(title).lineLimit(1)}.buttonStyle(.plain).help("预览「\(title)」")
             Spacer(minLength:0)
             Button(action:remove) {Image(systemName:"xmark").imageScale(.small)}.buttonStyle(.plain)
@@ -587,7 +579,10 @@ private struct TasksView:View {
                 }
             }.frame(maxHeight:.infinity)
             Divider()
-            HStack {
+            HStack(spacing:8) {
+                Text("默认提醒动作")
+                ActionPicker(selection:$library.reminderAction,label:"默认提醒动作",emptyTitle:"不做动作").frame(width:170)
+                    .help("待办或提醒没有单独设置动作时使用，整点提醒也用它")
                 Spacer()
                 Button {reminderEdit=ReminderRequest(task:nil)} label: {Label("添加提醒…",systemImage:"plus")}
                     .buttonStyle(.borderedProminent)
@@ -621,14 +616,14 @@ private struct TasksView:View {
                     .foregroundStyle(task.done ? Color.secondary : Color.primary)
                     .fixedSize(horizontal:false,vertical:true)
                 if let due=task.due {
-                    Label(due.formatted(date:.abbreviated,time:.shortened),systemImage:"bell")
+                    Label(due.formatted(date:.abbreviated,time:.shortened)+" · "+actionLabel(task),systemImage:"bell")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
             Menu {
                 Button("编辑待办…"){edit=task}
                 if !task.done {
-                    Button("设置提醒…"){reminderEdit=ReminderRequest(task:task)}
+                    Button("设置提醒与动作…"){reminderEdit=ReminderRequest(task:task)}
                 }
                 Button("删除待办",role:.destructive){library.set(task,delete:true)}
             } label: {
@@ -636,6 +631,12 @@ private struct TasksView:View {
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("\(task.title)的更多操作").help("编辑待办与提醒，或删除待办")
         }.padding(.vertical,10).padding(.horizontal,4)
+    }
+
+    /// The action a reminder will play, falling back to the default.
+    private func actionLabel(_ task:PetTask)->String {
+        if let own=task.reminder?.action.flatMap(PetAction.init(rawValue:)) {return own.title}
+        return library.defaultReminderAction.map {"默认 · "+$0.title} ?? "不做动作"
     }
 
     private func alarmRow(_ alarm:PetTask)->some View {
@@ -646,7 +647,7 @@ private struct TasksView:View {
                 if let plan=alarm.reminder {
                     let days=ReminderEditor.weekdays.enumerated().compactMap {plan.weekdays.contains($0.offset+1) ? $0.element:nil}.joined(separator:"、")
                     let cadence=plan.repeats ? "每周\(days)" : (alarm.delivered ? "已提醒" : "单次提醒")
-                    Text(cadence+" · \(plan.duration) 秒").font(.caption).foregroundStyle(.secondary)
+                    Text(cadence+" · \(plan.duration) 秒 · "+actionLabel(alarm)).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer()
@@ -731,8 +732,9 @@ struct ReminderEditor:View {
                     }.labelsHidden()
                 }
                 GridRow {
-                    Text("提示动作")
-                    ActionPicker(selection:$action,label:"提示动作",emptyTitle:"跟随角色设置")
+                    Text("提醒动作")
+                    ActionPicker(selection:$action,label:"提醒动作",
+                                 emptyTitle:library.defaultReminderAction.map {"使用默认（\($0.title)）"} ?? "使用默认（不做动作）")
                 }
             }
             HStack {

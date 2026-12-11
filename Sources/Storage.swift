@@ -117,6 +117,9 @@ final class Library:ObservableObject {
     @Published var importing=false
     @Published var hourly:Bool {didSet{defaults.set(hourly,forKey:"hourly");onSchedule?()}}
     @Published var hourlyText:String {didSet{defaults.set(hourlyText,forKey:"hourlyText")}}
+    /// Played by reminders that do not choose their own action; empty means none.
+    @Published var reminderAction:String {didSet{defaults.set(reminderAction,forKey:"reminderAction")}}
+    var defaultReminderAction:PetAction? {PetAction(rawValue:reminderAction)}
     @Published var greetings: Bool { didSet { defaults.set(greetings,forKey:"greetings"); onCompanionChange?() } }
     @Published var chatter: Bool { didSet { defaults.set(chatter,forKey:"chatter"); onCompanionChange?() } }
     @Published var clickReplies: Bool { didSet { defaults.set(clickReplies,forKey:"clickReplies"); onCompanionChange?() } }
@@ -154,6 +157,9 @@ final class Library:ObservableObject {
         chatter = defaults.object(forKey:"chatter") as? Bool ?? true
         clickReplies = defaults.object(forKey:"clickReplies") as? Bool ?? true
         hourly=defaults.bool(forKey:"hourly");hourlyText=defaults.string(forKey:"hourlyText") ?? "起来走走，看看远处。"
+        // The reminder action used to be a rotation slot of the active character; keep that choice once.
+        reminderAction=defaults.string(forKey:"reminderAction") ?? previous.reminderAction?.rawValue ?? ""
+        defaults.set(reminderAction,forKey:"reminderAction")
     }
     func setDesktopSize(_ fraction: Double) {
         let size = DesktopSize.clamp(fraction)
