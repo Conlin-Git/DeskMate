@@ -4,6 +4,7 @@ struct DialogueGroup: Decodable {
     let id: String, scene: String, mood: String, lines: [String]
     let clipCues: [String:Double]?
     let period: String?, away: String?, action: String?, topic: String?, pinned: Bool?, delay: Double?
+    let part: String?
 }
 struct DialogueLine {
     let group: DialogueGroup, text: String
@@ -43,11 +44,18 @@ final class DialogueBook {
             let length = away.map { $0 < 120 ? "short" : ($0 >= 1800 ? "long":"normal") }
             pool = pool.filter { ($0.group.period == nil || $0.group.period == period) && ($0.group.away == nil || $0.group.away == length) }
         }
+        return choose(scene,pool,avoidTopic:occasion == .chat)
+    }
+    /// Lines of a reaction scene such as "touch", "carry" or "focusEnd", optionally for one body part.
+    func pick(scene: String, part: String? = nil) -> DialogueLine? {
+        choose(scene,lines.filter { $0.group.scene == scene && (part == nil || $0.group.part == part) },avoidTopic:false)
+    }
+    private func choose(_ scene: String, _ pool: [DialogueLine], avoidTopic: Bool) -> DialogueLine? {
         guard !pool.isEmpty else { return nil }
         let used = history.used[scene] ?? []
         let fresh = pool.filter { !used.contains($0.id) }
         var choices = fresh.isEmpty ? pool : fresh
-        if occasion == .chat {
+        if avoidTopic {
             let other = choices.filter { $0.group.topic != history.lastTopic }
             if !other.isEmpty { choices = other }
         }

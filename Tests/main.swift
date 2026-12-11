@@ -164,7 +164,7 @@ do {
     if !PetAction.danceTitles.isEmpty {
         let directory = Bundle.main.resourceURL!.appendingPathComponent("Dances")
         let tracks = try FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:nil)
-            .filter { $0.pathExtension == "clip" }.map { $0.deletingPathExtension().lastPathComponent }
+            .filter { ["clip",ClipCodec.packedExtension].contains($0.pathExtension) }.map { $0.deletingPathExtension().lastPathComponent }
         try check(Set(tracks) == Set(PetAction.danceTitles.keys),"舞蹈目录与安装包内曲目一一对应")
     }
     for a in PetAction.allCases {
@@ -409,5 +409,9 @@ do {
     try checkTapEntry(view)
     try checkDialogue(resources:Bundle.main.resourceURL!,defaults:prefs)
     print("第五阶段通过：动作匹配、话术去重、连点、文字口型、静音逐字与提醒打断。")
+    try checkMotionCodec(c,resources:Bundle.main.resourceURL!)
+    print("第六阶段通过：动作压缩往返、附加动作的平滑插值、预读与坐面高度。")
+    try checkInteraction(c,resources:Bundle.main.resourceURL!,defaults:prefs)
+    print("第七阶段通过：部位判断、甩动、久坐与离开、专注计时、URL 指令、走动轨迹、窗口落座与新设置。")
     print("PASS")
 } catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}

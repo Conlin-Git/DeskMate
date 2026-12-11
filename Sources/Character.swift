@@ -138,6 +138,18 @@ private struct PoseTangent {
     }
 }
 
+private func hermite(_ a: Transform, _ end: Transform, _ u: PoseTangent, _ v: PoseTangent, _ t: Float) -> Transform {
+    let t2=t*t, h=t2*(3-2*t), left=t*(1-t)*(1-t), right=t2*(t-1)
+    var out=a
+    let q=a.rotation.vector, r=end.rotation.vector
+    let sign:Float=simd_dot(q,r)<0 ? -1:1
+    out.position=a.position+(end.position-a.position)*h+u.translation*left+v.translation*right
+    out.scale=a.scale+(end.scale-a.scale)*h+u.scale*left+v.scale*right
+    let v0=q*(1-h)+u.rotation*left, v1=r*h+v.rotation*right
+    out.rotation=simd_quatf(vector:simd_normalize(v0+v1*sign))
+    return out
+}
+
 // Calibrate a clip in model space, using the bind pose to identify the face's
 // optical axis. Bone-local +Z is not necessarily the character's forward.
 private struct ActionGaze {
@@ -208,6 +220,7 @@ final class Character {
     private var eyeBindInverse = matrix_identity_float4x4
     let spineIndex: Int
     private var lastPose: [Transform] = []
+    private var seatVertices: Data?
     private lazy var skirtArms: [(side: Float, arm: Int, elbow: Int, wrist: Int, handPoints: [Int], thigh: Int, knee: Int)] = {
         let indices = Dictionary(uniqueKeysWithValues: info.bones.enumerated().map { ($0.element.name,$0.offset) })
         return [("Left",Float(1)),("Right",Float(-1))].compactMap { side, sign in
@@ -283,6 +296,7 @@ final class Character {
             }
             let shaped = mesh.name=="character" ? try bytes("character.figure") : vertices
             guard shaped.count==vertices.count else {throw PetError("角色比例网格不完整")}
+            if mesh.name == "chair" { seatVertices = vertices }
             let sources = [source(shaped,.vertex,3,4,0,32),source(shaped,.normal,3,4,12,32),
                                                 source(vertices,.texcoord,2,4,24,32)]
             if mesh.name == "character" {
@@ -337,6 +351,7 @@ final class Character {
         silhouette=source.silhouette
         info=source.info; clips=source.clips; frames=source.frames; tangents=source.tangents
         rest=source.rest; spineIndex=source.spineIndex; actionGaze=source.actionGaze
+        seatVertices=source.seatVertices
         bones=info.bones.map { joint in let node=SCNNode();node.name=joint.name;return node }
         head=bones[actionGaze.chain.last!]
         for (index,joint) in info.bones.enumerated() {
@@ -360,20 +375,51 @@ final class Character {
             root.addChildNode(node)
         }
     }
-    private var loadedClip: (action:PetAction, data:Data, frames:Int)?
-    func prepare(_ action:PetAction) throws {
-        if clips[action] != nil || loadedClip?.action == action { return }
+    // Extra clips decode on demand. A small cache keeps the playing clip and the
+    // next dance, which loads in the background before the current one ends.
+    private var clipCache: [PetAction:(values:[Float], frames:Int)] = [:]
+    private var cacheOrder: [PetAction] = []
+    private var fetching = Set<PetAction>()
+    private func clipURL(_ action:PetAction) -> URL? {
         let directory = PetAction.danceTitles[action.rawValue] == nil ? "Motions" : "Dances"
-        guard let url=Bundle.main.url(forResource:action.rawValue,withExtension:"clip",subdirectory:directory) else {throw PetError("缺少动作 "+action.title)}
-        let data=try Data(contentsOf:url,options:.mappedIfSafe)
-        let bytesPerFrame=bones.count*10*MemoryLayout<Float>.stride
-        guard data.count >= bytesPerFrame*2, data.count % bytesPerFrame == 0 else {throw PetError("动作文件损坏")}
-        loadedClip=(action,data,data.count/bytesPerFrame)
+        return Bundle.main.url(forResource:action.rawValue,withExtension:ClipCodec.packedExtension,subdirectory:directory)
+            ?? Bundle.main.url(forResource:action.rawValue,withExtension:"clip",subdirectory:directory)
+    }
+    private func store(_ action:PetAction, _ values:[Float]) {
+        clipCache[action] = (values,values.count/(bones.count*10))
+        cacheOrder.removeAll { $0 == action }
+        cacheOrder.append(action)
+        while cacheOrder.count > 3 { clipCache[cacheOrder.removeFirst()] = nil }
+    }
+    func prepare(_ action:PetAction) throws {
+        if clips[action] != nil { return }
+        if clipCache[action] != nil {
+            cacheOrder.removeAll { $0 == action }; cacheOrder.append(action)
+            return
+        }
+        guard let url = clipURL(action) else { throw PetError("缺少动作 "+action.title) }
+        let values: [Float]
+        do { values = try ClipCodec.load(url,bones:bones.count) } catch { throw PetError("动作文件损坏") }
+        store(action,values)
+    }
+    /// Decodes a clip off the main thread, so the next dance starts without a hitch.
+    func prefetch(_ action:PetAction) {
+        guard clips[action] == nil, clipCache[action] == nil, !fetching.contains(action), let url = clipURL(action) else { return }
+        fetching.insert(action)
+        let count = bones.count
+        DispatchQueue.global(qos:.utility).async { [weak self] in
+            let values = try? ClipCodec.load(url,bones:count)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.fetching.remove(action)
+                if let values, self.clipCache[action] == nil { self.store(action,values) }
+            }
+        }
     }
     func duration(_ a:PetAction) -> Double {
         if let clip=clips[a] {return Double(clip.frames-1)/30}
-        guard let loadedClip,loadedClip.action==a else {return 0}
-        return Double(loadedClip.frames-1)/30
+        guard let cached=clipCache[a] else {return 0}
+        return Double(cached.frames-1)/30
     }
     func sample(_ a:PetAction,_ time:Double)->[Transform] {
         var result=rest
@@ -384,15 +430,18 @@ final class Character {
         var lift:Float=0
         defer {actionGaze.fit(a,pose:&out,lift:lift)}
         guard let clip=clips[a] else {
-            guard let loadedClip,loadedClip.action==a else {out=rest;return}
-            let frame=min(Double(loadedClip.frames-1),max(0,time*30))
-            let i=Int(frame), j=min(i+1,loadedClip.frames-1)
-            let stride=bones.count*10, phase=Float(frame-Double(i))
-            // Extra clips stay mapped. Playback only decodes the two adjacent poses.
-            loadedClip.data.withUnsafeBytes { bytes in
-                let values=bytes.bindMemory(to:Float.self)
+            guard let cached=clipCache[a] else {out=rest;return}
+            let last=cached.frames-1
+            let f=min(Double(last),max(0,time*30))
+            let k=Int(f), t=Float(f-Double(k)), stride=bones.count*10
+            let before=max(0,k-1), j=min(k+1,last), after=min(k+2,last)
+            // The same Hermite curve as the built-in clips, with tangents from the
+            // neighbouring frames, keeps velocity continuous above 30 fps.
+            cached.values.withUnsafeBufferPointer { values in
                 for b in out.indices {
-                    out[b]=Transform(values,i*stride+b*10).blended(Transform(values,j*stride+b*10),phase)
+                    let p=Transform(values,before*stride+b*10), a=Transform(values,k*stride+b*10)
+                    let e=Transform(values,j*stride+b*10), n=Transform(values,after*stride+b*10)
+                    out[b]=hermite(a,e,PoseTangent(p,a,e),PoseTangent(a,e,n),t)
                 }
             }
             return
@@ -403,15 +452,8 @@ final class Character {
         if let heights=clip.lift, heights.count==clip.frames {
             lift=heights[k]+(heights[min(k+1,clip.frames-1)]-heights[k])*t
         }
-        let t2=t*t, h=t2*(3-2*t), left=t*(1-t)*(1-t), right=t2*(t-1)
         for b in 0..<count {
-            let a=frames[i+b], end=frames[j+b], u=tangents[i+b], v=tangents[j+b]
-            let q=a.rotation.vector, r=end.rotation.vector
-            let sign:Float=simd_dot(q,r)<0 ? -1:1
-            out[b].position=a.position+(end.position-a.position)*h+u.translation*left+v.translation*right
-            out[b].scale=a.scale+(end.scale-a.scale)*h+u.scale*left+v.scale*right
-            let v0=q*(1-h)+u.rotation*left, v1=r*h+v.rotation*right
-            out[b].rotation=simd_quatf(vector:simd_normalize(v0+v1*sign))
+            out[b]=hermite(frames[i+b],frames[j+b],tangents[i+b],tangents[j+b],t)
         }
     }
     func apply(_ pose:[Transform]) {
@@ -430,6 +472,36 @@ final class Character {
             lastPose[i]=t
         }
     }
+
+    /// The prop chair, hidden while the pet sits on the edge of a window instead.
+    var chairHidden: Bool {
+        get { root.childNode(withName:"chair",recursively:false)?.isHidden ?? false }
+        set { root.childNode(withName:"chair",recursively:false)?.isHidden = newValue }
+    }
+    /// Height of the chair's seat surface in the seated pose, measured on the skinned prop.
+    private(set) lazy var seatHeight: Float? = {
+        guard let data = seatVertices, clips[.sit] != nil,
+              let seat = info.bones.firstIndex(where:{ $0.name == "Seat_Prop" && $0.parent < 0 }) else { return nil }
+        let pose = sample(.sit,duration(.sit)*0.6)
+        let t = pose[seat]
+        var placed = simd_float4x4(t.rotation)
+        placed.columns.0 *= t.scale.x; placed.columns.1 *= t.scale.y; placed.columns.2 *= t.scale.z
+        placed.columns.3 = SIMD4(t.position,1)
+        let b = info.bones[seat].inverse
+        func col(_ i: Int) -> SIMD4<Float> { SIMD4(b[i],b[i+1],b[i+2],b[i+3]) }
+        let m = placed*simd_float4x4(columns:(col(0),col(4),col(8),col(12)))
+        let hips = pose[actionGaze.chain[0]].position.y
+        return data.withUnsafeBytes { raw -> Float? in
+            let v = raw.bindMemory(to:Float.self)
+            var top: Float?
+            for i in 0..<v.count/8 {
+                let p = m*SIMD4(v[i*8],v[i*8+1],v[i*8+2],1)
+                let n = m*SIMD4(v[i*8+3],v[i*8+4],v[i*8+5],0)
+                if n.y > 0.9*simd_length(SIMD3(n.x,n.y,n.z)), p.y < hips { top = max(top ?? p.y,p.y) }
+            }
+            return top
+        }
+    }()
 
     func clearHangingHands() {
         let hips = actionGaze.chain[0]
@@ -605,6 +677,9 @@ final class Player {
             nextDanceIndex+=1
             if begin(next,at:time,repeating:false,dance:true) {
                 isDancing=true
+                if nextDanceIndex < PetAction.danceShow.count {
+                    character.prefetch(PetAction.danceShow[nextDanceIndex])
+                }
                 return
             }
         }

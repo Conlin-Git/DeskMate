@@ -123,6 +123,27 @@ final class Library:ObservableObject {
     @Published var greetings: Bool { didSet { defaults.set(greetings,forKey:"greetings"); onCompanionChange?() } }
     @Published var chatter: Bool { didSet { defaults.set(chatter,forKey:"chatter"); onCompanionChange?() } }
     @Published var clickReplies: Bool { didSet { defaults.set(clickReplies,forKey:"clickReplies"); onCompanionChange?() } }
+    // Interaction, health, focus and quiet-time preferences.
+    @Published var touchReactions: Bool { didSet { defaults.set(touchReactions,forKey:"touchReactions") } }
+    @Published var wander: Bool { didSet { defaults.set(wander,forKey:"wander") } }
+    @Published var perch: Bool { didSet { defaults.set(perch,forKey:"perch") } }
+    @Published var sedentary: Bool { didSet { defaults.set(sedentary,forKey:"sedentary"); onActivityChange?() } }
+    @Published var sedentaryMinutes: Int { didSet { defaults.set(sedentaryMinutes,forKey:"sedentaryMinutes"); onActivityChange?() } }
+    @Published var focusMinutes: Int { didSet { defaults.set(focusMinutes,forKey:"focusMinutes") } }
+    @Published var restMinutes: Int { didSet { defaults.set(restMinutes,forKey:"restMinutes") } }
+    @Published var hideInFullScreen: Bool { didSet { defaults.set(hideInFullScreen,forKey:"hideInFullScreen") } }
+    @Published var quietInCalls: Bool { didSet { defaults.set(quietInCalls,forKey:"quietInCalls") } }
+    @Published var calendarAlerts: Bool { didSet { defaults.set(calendarAlerts,forKey:"calendarAlerts"); onCalendarChange?() } }
+    @Published var calendarLead: Int { didSet { defaults.set(calendarLead,forKey:"calendarLead"); onCalendarChange?() } }
+    @Published var hotKeys: Bool { didSet { defaults.set(hotKeys,forKey:"hotKeys"); onHotKeysChange?() } }
+    @Published var frameRate: FrameRatePolicy {
+        didSet { defaults.set(frameRate.fixed,forKey:"frameRateFixed"); defaults.set(frameRate.top,forKey:"frameRateTop") }
+    }
+    static let sedentaryChoices = [30,45,60,90]
+    static let calendarLeadChoices = [5,10,15,30]
+    var onActivityChange: (() -> Void)?
+    var onCalendarChange: (() -> Void)?
+    var onHotKeysChange: (() -> Void)?
     @Published private(set) var desktopSize: Double
     var onDesktopSizeChange: (() -> Void)?
     var onCompanionChange: (() -> Void)?
@@ -156,6 +177,24 @@ final class Library:ObservableObject {
         greetings = defaults.object(forKey:"greetings") as? Bool ?? true
         chatter = defaults.object(forKey:"chatter") as? Bool ?? true
         clickReplies = defaults.object(forKey:"clickReplies") as? Bool ?? true
+        func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey:key) as? Bool ?? fallback }
+        func number(_ key: String, _ fallback: Int, in range: ClosedRange<Int>) -> Int {
+            min(range.upperBound,max(range.lowerBound,defaults.object(forKey:key) as? Int ?? fallback))
+        }
+        touchReactions = flag("touchReactions",true)
+        wander = flag("wander",true)
+        perch = flag("perch",true)
+        sedentary = flag("sedentary",true)
+        sedentaryMinutes = Self.sedentaryChoices.contains(defaults.integer(forKey:"sedentaryMinutes")) ? defaults.integer(forKey:"sedentaryMinutes") : 60
+        focusMinutes = number("focusMinutes",25,in:10...90)
+        restMinutes = number("restMinutes",5,in:1...30)
+        hideInFullScreen = flag("hideInFullScreen",true)
+        quietInCalls = flag("quietInCalls",true)
+        calendarAlerts = flag("calendarAlerts",false)
+        calendarLead = Self.calendarLeadChoices.contains(defaults.integer(forKey:"calendarLead")) ? defaults.integer(forKey:"calendarLead") : 10
+        hotKeys = flag("hotKeys",true)
+        let top = defaults.integer(forKey:"frameRateTop")
+        frameRate = FrameRatePolicy(fixed:flag("frameRateFixed",false),top:FrameRatePolicy.choices.contains(top) ? top : 120)
         hourly=defaults.bool(forKey:"hourly");hourlyText=defaults.string(forKey:"hourlyText") ?? "起来走走，看看远处。"
         // The reminder action used to be a rotation slot of the active character; keep that choice once.
         reminderAction=defaults.string(forKey:"reminderAction") ?? previous.reminderAction?.rawValue ?? ""

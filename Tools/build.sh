@@ -54,6 +54,11 @@ if [[ -d "$CONTENTS/Resources/Dances" && -z "${MISAKA_SKIP_DECLIP:-}" ]]; then
     # Push hands and forearms out of the body in the refitted dances; unchanged clips come from the cache.
     python3 -W ignore Tools/declip_motion.py fix "$CONTENTS/Resources" "$CONTENTS/Resources/Dances" --cache "$BUILD/declip-cache" > "$BUILD/declip-report.log"
 fi
+# Pack the per-action clips last, after the figure fit and the arm declipping have rewritten them.
+swiftc -O -parse-as-library -module-cache-path "$BUILD/swift-cache" Sources/ClipCodec.swift Tools/pack_clips.swift -o "$BUILD/pack-clips"
+pack_dirs=("$CONTENTS/Resources/Motions")
+[[ -d "$CONTENTS/Resources/Dances" ]] && pack_dirs+=("$CONTENTS/Resources/Dances")
+"$BUILD/pack-clips" "$CONTENTS/Resources" "${pack_dirs[@]}"
 ditto Brand/Face "$CONTENTS/Resources/Face"
 cp Resources/companion-lines.json "$CONTENTS/Resources/"
 swiftc -O -module-cache-path "$BUILD/swift-cache" Sources/TextScore.swift Tools/bake_dialogue.swift -o "$BUILD/bake-dialogue"

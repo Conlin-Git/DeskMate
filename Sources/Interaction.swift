@@ -1,0 +1,168 @@
+import Foundation
+import CoreGraphics
+
+/// Where a tap landed on the character. Points are view coordinates with y pointing up.
+enum BodyPart: String {
+    case head, hand, feet, body
+
+    static func classify(_ p: CGPoint, head: CGPoint, neck: CGPoint, hands: [CGPoint], knees: [CGPoint], height: CGFloat) -> BodyPart {
+        func distance(_ a: CGPoint) -> CGFloat { hypot(a.x-p.x,a.y-p.y) }
+        if hands.contains(where: { distance($0) < height*0.06 }) { return .hand }
+        if p.y > neck.y || distance(head) < height*0.07 { return .head }
+        if let knee = knees.map(\.y).max(), p.y < knee { return .feet }
+        return .body
+    }
+}
+
+/// Frame rate for the pet window. Adaptive mode spends the top rate only while the body
+/// moves; a fixed rate holds whenever the pet is on screen. Hidden pets always idle at 5 fps.
+struct FrameRatePolicy: Equatable {
+    static let choices = [30,60,120]
+    var fixed = false
+    var top = 120
+
+    func rate(visible: Bool, moving: Bool, following: Bool) -> Float {
+        guard visible else { return 5 }
+        if fixed { return Float(top) }
+        return Float(moving ? top : (following ? min(30,top) : 15))
+    }
+}
+
+/// Counts quick reversals while the pet is carried; enough of them make her dizzy.
+struct ShakeMeter {
+    private var last: (time: Double, point: CGPoint)?
+    private var direction = (x: 0, y: 0)
+    private var reversals = [Double]()
+
+    mutating func reset() { last = nil; direction = (0,0); reversals.removeAll() }
+    mutating func add(_ point: CGPoint, at time: Double) {
+        defer { last = (time,point) }
+        guard let last, time > last.time else { return }
+        let dt = CGFloat(time-last.time)
+        func turn(_ delta: CGFloat, _ previous: inout Int) {
+            guard abs(delta) > 2, abs(delta)/dt > 450 else { return }
+            let sign = delta > 0 ? 1 : -1
+            if previous != 0 && sign != previous { reversals.append(time) }
+            previous = sign
+        }
+        turn(point.x-last.point.x,&direction.x)
+        turn(point.y-last.point.y,&direction.y)
+        reversals.removeAll { time-$0 > 1.5 }
+    }
+    var dizzy: Bool { reversals.count >= 4 }
+}
+
+/// Input idleness from the window server. Long activity asks for a break, and a
+/// return after five quiet minutes gets a greeting.
+struct ActivityMonitor {
+    static let awayThreshold = 300.0
+    enum Event: Equatable { case returned(away: Double), sedentary }
+    private(set) var activeSince: Double?
+    private var awaySince: Double?
+
+    mutating func reset(now: Double) { activeSince = now; awaySince = nil }
+    /// `idle` is the time since the last keyboard or mouse input, `interval` the sitting limit.
+    mutating func update(now: Double, idle: Double, interval: Double?) -> Event? {
+        let lastInput = now-idle
+        if idle >= Self.awayThreshold {
+            if awaySince == nil { awaySince = lastInput }
+            activeSince = nil
+            return nil
+        }
+        if let awaySince {
+            self.awaySince = nil
+            activeSince = lastInput
+            return .returned(away: max(0,lastInput-awaySince))
+        }
+        if activeSince == nil { activeSince = lastInput }
+        if let interval, let start = activeSince, now-start >= interval {
+            activeSince = now
+            return .sedentary
+        }
+        return nil
+    }
+}
+
+/// A focus session followed by a short break. Times are wall-clock seconds, so sleep counts.
+struct FocusTimer {
+    enum Phase: Equatable { case focus, rest }
+    enum Event: Equatable { case focusEnded, restEnded }
+    private(set) var phase: Phase?
+    private(set) var ends = 0.0
+
+    mutating func start(now: Double, minutes: Int) { phase = .focus; ends = now+Double(minutes)*60 }
+    mutating func stop() { phase = nil }
+    func remaining(now: Double) -> Double { max(0,ends-now) }
+    mutating func update(now: Double, restMinutes: Int) -> Event? {
+        guard let phase, now >= ends else { return nil }
+        switch phase {
+        case .focus:
+            self.phase = .rest
+            ends = now+Double(restMinutes)*60
+            return .focusEnded
+        case .rest:
+            self.phase = nil
+            return .restEnded
+        }
+    }
+}
+
+/// `misakapet://` commands from Shortcuts, scripts and other apps.
+enum PetCommand: Equatable {
+    case action(PetAction), auto, say(String, PetAction?)
+    static let sayLimit = 120
+
+    static func parse(_ url: URL) -> PetCommand? {
+        guard url.scheme?.lowercased() == "misakapet" else { return nil }
+        switch url.host?.lowercased() {
+        case "action":
+            if url.pathComponents.count == 2, url.lastPathComponent.lowercased() == "auto" { return .auto }
+            return PetAction.command(url).map(PetCommand.action)
+        case "say":
+            let query = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems ?? []
+            let path = url.pathComponents.dropFirst().joined(separator:"/")
+            let raw = query.first { $0.name == "text" }?.value ?? path
+            let text = String(raw.trimmingCharacters(in:.whitespacesAndNewlines).prefix(sayLimit))
+            guard !text.isEmpty else { return nil }
+            let action = query.first { $0.name == "action" }?.value.flatMap { name in
+                PetAction.allCases.first { $0.rawValue.caseInsensitiveCompare(name) == .orderedSame || $0.title == name }
+            }
+            return .say(text,action)
+        default: return nil
+        }
+    }
+}
+
+/// A trip of the pet window: a level stroll, or a hop along an arc.
+struct PetTrip {
+    let from: CGPoint, to: CGPoint, start: Double, duration: Double, arc: CGFloat
+    var direction: CGFloat { to.x >= from.x ? 1 : -1 }
+
+    static func stroll(from: CGPoint, toX x: CGFloat, start: Double, speed: CGFloat) -> PetTrip {
+        let target = CGPoint(x:x,y:from.y)
+        return PetTrip(from:from,to:target,start:start,duration:Double(abs(x-from.x)/max(1,speed)),arc:0)
+    }
+    static func hop(from: CGPoint, to: CGPoint, start: Double, height: CGFloat) -> PetTrip {
+        let span = hypot(to.x-from.x,to.y-from.y)
+        return PetTrip(from:from,to:to,start:start,duration:min(1.1,max(0.55,Double(span)/900)),
+                       arc:max(height,abs(to.y-from.y)*0.35+height*0.5))
+    }
+    func progress(at now: Double) -> Double { duration <= 0 ? 1 : min(1,max(0,(now-start)/duration)) }
+    func point(at now: Double) -> CGPoint {
+        let t = CGFloat(progress(at:now))
+        return CGPoint(x:from.x+(to.x-from.x)*t, y:from.y+(to.y-from.y)*t+arc*4*t*(1-t))
+    }
+    func done(at now: Double) -> Bool { progress(at:now) >= 1 }
+}
+
+enum PetPerch {
+    /// The window origin that stands the pet on the top edge of `window`, or nil when she would leave the screen.
+    static func origin(on window: CGRect, pet: CGSize, feet: CGFloat, currentX: CGFloat, screen: CGRect) -> CGPoint? {
+        guard window.width >= pet.width*0.8 else { return nil }
+        let y = window.maxY-feet
+        guard y+pet.height <= screen.maxY, y >= screen.minY else { return nil }
+        let low = max(screen.minX,window.minX-pet.width*0.25), high = min(screen.maxX-pet.width,window.maxX-pet.width*0.75)
+        guard high >= low else { return nil }
+        return CGPoint(x:min(high,max(low,currentX)),y:y)
+    }
+}

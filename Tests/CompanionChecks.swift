@@ -1,4 +1,5 @@
 import AppKit
+import SceneKit
 
 func checkReminderPlans(in directory:URL)throws {
     let legacy=try JSONDecoder().decode(PetTask.self,from:Data("{\"id\":\"legacy\",\"title\":\"喝水\",\"due\":0,\"done\":false,\"delivered\":false}".utf8))
@@ -187,7 +188,7 @@ func checkTapEntry(_ view: PetView) throws {
     panel.contentView = view
     var taps = 0, actions = 0, menus = 0
     view.slots = [.clap]
-    view.onTap = { taps += 1 }; view.onAction = { _ in actions += 1 }; view.onMenu = { _ in menus += 1 }
+    view.onTap = { _ in taps += 1 }; view.onAction = { _ in actions += 1 }; view.onMenu = { _ in menus += 1 }
     func event(_ type: NSEvent.EventType, _ x: CGFloat = 15, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
         NSEvent.mouseEvent(with:type,location:NSPoint(x:x,y:16),modifierFlags:flags,timestamp:10,windowNumber:panel.windowNumber,
                            context:nil,eventNumber:1,clickCount:1,pressure:1)!
@@ -207,4 +208,148 @@ func checkTapEntry(_ view: PetView) throws {
     view.mouseDown(with:event(.leftMouseDown)); view.mouseUp(with:event(.leftMouseUp))
     try check(actions == 2,"未接桌面互动的预览窗口仍能播放动作")
     panel.contentView = nil
+}
+
+func checkMotionCodec(_ c: Character, resources: URL) throws {
+    let bones = c.bones.count
+    let motions = try FileManager.default.contentsOfDirectory(at:resources.appendingPathComponent("Motions"),includingPropertiesForKeys:nil)
+    try check(motions.contains { $0.pathExtension == ClipCodec.packedExtension } && !motions.contains { $0.pathExtension == "clip" },
+              "安装包内的动作已压缩")
+    // A synthetic clip covers constant, animated and sign-flipping channels.
+    var raw = [Float]()
+    for frame in 0..<40 {
+        for bone in 0..<bones {
+            let angle = Float(frame)*0.11+Float(bone)
+            let half = bone == 1 && frame > 20 ? -1 as Float : 1
+            raw += [bone == 0 ? Float(frame)*0.01 : 0.1, 0.2, 0.3,
+                    sin(angle/2)*half*0.6, 0, sin(angle/2)*half*0.8, cos(angle/2)*half,
+                    1, 1, bone == 2 ? 1+Float(frame)*0.001 : 1]
+        }
+    }
+    let packed = try ClipCodec.encode(raw,bones:bones)
+    let decoded = try ClipCodec.decode(packed,bones:bones)
+    try check(decoded.count == raw.count && packed.count*3 < raw.count*4,"压缩后体积明显变小")
+    for i in raw.indices {
+        let limit: Float = (3..<7).contains(i % 10) ? 2e-5 : 1e-6
+        try check(abs(decoded[i]-raw[i]) <= limit,"压缩往返精度")
+    }
+    try check((try? ClipCodec.decode(packed.dropLast(3),bones:bones)) == nil && (try? ClipCodec.decode(packed,bones:bones+1)) == nil,
+              "损坏或骨骼数不符的动作被拒绝")
+    // Extra clips follow Hermite curves: keys are exact and velocity has no kink at each key.
+    let wave = PetAction(rawValue:"Waving")!
+    try c.prepare(wave)
+    let wrist = c.info.bones.firstIndex { $0.name == "mixamorig:RightForeArm" }!
+    let url = resources.appendingPathComponent("Motions/Waving."+ClipCodec.packedExtension)
+    let keys = try ClipCodec.load(url,bones:bones)
+    func key(_ frame: Int) -> simd_quatf { Transform(keys,frame*bones*10+wrist*10).rotation }
+    func angle(_ a: simd_quatf, _ b: simd_quatf) -> Float { 2*acos(min(1,abs(simd_dot(a.vector,b.vector)))) }
+    var worstKey: Float = 0, hermiteKink: Float = 0, linearKink: Float = 0
+    let h = 1.0/120
+    for frame in 10..<70 {
+        let t = Double(frame)/30
+        let at = c.sample(wave,t)[wrist].rotation
+        worstKey = max(worstKey,angle(at,key(frame)))
+        let before = c.sample(wave,t-h)[wrist].rotation, after = c.sample(wave,t+h)[wrist].rotation
+        hermiteKink += abs(angle(before,at)-angle(at,after))
+        let linearBefore = simd_slerp(key(frame-1),key(frame),Float(1-h*30)), linearAfter = simd_slerp(key(frame),key(frame+1),Float(h*30))
+        linearKink += abs(angle(linearBefore,at)-angle(at,linearAfter))
+    }
+    try check(worstKey < 0.002,"插值曲线经过每个关键帧")
+    try check(hermiteKink < linearKink*0.8,"120 帧采样时关键帧处速度连续")
+    // The next dance decodes in the background.
+    if let dance = PetAction.danceShow.first(where:{ $0.isDance }) {
+        c.prefetch(dance)
+        let deadline = Date().addingTimeInterval(5)
+        while c.duration(dance) == 0 && Date() < deadline { RunLoop.main.run(until:Date().addingTimeInterval(0.02)) }
+        try check(c.duration(dance) > 0,"舞蹈在后台预读")
+    }
+    guard let seat = c.seatHeight else { throw PetError("验证失败 · 找不到椅子坐面") }
+    let hips = c.sample(.sit,c.duration(.sit)*0.6)[0].position.y
+    try check(seat > 0.25 && seat < hips && hips-seat < 0.2,"椅子坐面位于坐姿臀部下方")
+    c.chairHidden = true
+    try check(c.root.childNode(withName:"chair",recursively:false)?.isHidden == true,"坐窗口时隐藏椅子")
+    c.chairHidden = false
+}
+
+func checkInteraction(_ c: Character, resources: URL, defaults: UserDefaults) throws {
+    let head = CGPoint(x:100,y:180), neck = CGPoint(x:100,y:160)
+    let hands = [CGPoint(x:60,y:100),CGPoint(x:140,y:100)], knees = [CGPoint(x:90,y:50),CGPoint(x:110,y:50)]
+    func part(_ x: CGFloat, _ y: CGFloat) -> BodyPart { .classify(CGPoint(x:x,y:y),head:head,neck:neck,hands:hands,knees:knees,height:200) }
+    try check(part(100,185) == .head && part(62,98) == .hand && part(100,20) == .feet && part(100,110) == .body,"头、手、脚和身体分区")
+
+    var meter = ShakeMeter()
+    for step in 0..<12 { meter.add(CGPoint(x:step % 2 == 0 ? 0 : 60,y:0),at:Double(step)*0.05) }
+    try check(meter.dizzy,"快速来回甩动会头晕")
+    meter.reset()
+    for step in 0..<40 { meter.add(CGPoint(x:CGFloat(step)*3,y:0),at:Double(step)*0.05) }
+    try check(!meter.dizzy,"平稳拖动不会头晕")
+
+    var activity = ActivityMonitor()
+    activity.reset(now:0)
+    try check(activity.update(now:100,idle:1,interval:3600) == nil,"刚开始使用不提醒")
+    try check(activity.update(now:3601,idle:1,interval:3600) == .sedentary,"连续使用一小时提醒起身")
+    try check(activity.update(now:3700,idle:1,interval:3600) == nil,"提醒后重新计时")
+    try check(activity.update(now:4400,idle:400,interval:3600) == nil,"离开五分钟以上视为不在")
+    try check(activity.update(now:4500,idle:2,interval:3600) == .returned(away:498),"回来时按离开时长打招呼")
+    try check(activity.update(now:4500+3500,idle:1,interval:3600) == nil && activity.update(now:4500+3600,idle:1,interval:nil) == nil,
+              "关闭久坐提醒后不再提醒")
+
+    var focus = FocusTimer()
+    focus.start(now:0,minutes:25)
+    try check(focus.phase == .focus && focus.update(now:1499,restMinutes:5) == nil && focus.remaining(now:1200) == 300,"专注计时")
+    try check(focus.update(now:1500,restMinutes:5) == .focusEnded && focus.phase == .rest,"专注结束进入休息")
+    try check(focus.update(now:1500+300,restMinutes:5) == .restEnded && focus.phase == nil,"休息结束")
+
+    func command(_ text: String) -> PetCommand? { URL(string:text).flatMap(PetCommand.parse) }
+    try check(command("misakapet://action/Run") == .action(.run) && command("misakapet://action/auto") == .auto,"原有动作指令")
+    try check(command("misakapet://say?text=%E6%9E%84%E5%BB%BA%E5%AE%8C%E6%88%90&action=Clap") == .say("构建完成",.clap),"说话指令带动作")
+    try check(command("misakapet://say/hello") == .say("hello",nil) && command("misakapet://say?text=%20") == nil,"说话指令的路径写法与空文本")
+    if case .say(let long,_)? = command("misakapet://say?text="+String(repeating:"a",count:500)) {
+        try check(long.count == PetCommand.sayLimit,"说话指令限制长度")
+    } else { try check(false,"长文本说话指令") }
+    try check(command("https://example.com/say?text=x") == nil,"只接受 misakapet 指令")
+
+    let stroll = PetTrip.stroll(from:CGPoint(x:100,y:10),toX:400,start:0,speed:150)
+    try check(stroll.duration == 2 && stroll.point(at:1) == CGPoint(x:250,y:10) && stroll.direction == 1 && stroll.done(at:2),"水平小跑")
+    let hop = PetTrip.hop(from:.zero,to:CGPoint(x:300,y:400),start:0,height:60)
+    try check(hop.point(at:hop.duration/2).y > 200 && hop.point(at:hop.duration) == CGPoint(x:300,y:400),"跳跃弧线落到目标")
+    let screen = CGRect(x:0,y:0,width:1440,height:875)
+    let window = CGRect(x:200,y:100,width:800,height:600)
+    let seat = PetPerch.origin(on:window,pet:CGSize(width:150,height:160),feet:40,currentX:5000,screen:screen)
+    try check(seat == CGPoint(x:1000-150*0.75,y:660),"落座位置贴住窗口顶边并留在窗口宽度内")
+    try check(PetPerch.origin(on:CGRect(x:0,y:300,width:800,height:560),pet:CGSize(width:150,height:160),feet:40,currentX:0,screen:screen) == nil,
+              "窗口顶边太高时不跳上去")
+
+    let book = try DialogueBook(resources:resources,defaults:defaults)
+    for name in ["head","hand","feet"] {
+        try check(book.pick(scene:"touch",part:name)?.group.part == name,name+" 的触摸台词")
+    }
+    for scene in ["carry","dizzy","perch","sedentary","focusStart","focusEnd","restEnd"] {
+        try check(book.pick(scene:scene) != nil,scene+" 台词")
+    }
+    for action in ["Bashful","Waving","Pouting","Cheering","Arm_Stretching","Agreeing"] {
+        try check(PetAction(rawValue:action) != nil,"互动动作 "+action)
+    }
+
+    var adaptive = FrameRatePolicy()
+    try check(adaptive.rate(visible:true,moving:true,following:false) == 120 && adaptive.rate(visible:true,moving:false,following:true) == 30 &&
+              adaptive.rate(visible:true,moving:false,following:false) == 15 && adaptive.rate(visible:false,moving:true,following:true) == 5,
+              "自适应帧率分档")
+    adaptive.top = 60
+    try check(adaptive.rate(visible:true,moving:true,following:false) == 60,"自适应的最高帧率可调")
+    let fixed = FrameRatePolicy(fixed:true,top:60)
+    try check(fixed.rate(visible:true,moving:false,following:false) == 60 && fixed.rate(visible:false,moving:true,following:false) == 5,
+              "固定帧率在显示时恒定，隐藏时仍降到最低")
+    let prefs = UserDefaults(suiteName:"local.misaka.tests.interaction.\(UUID())")!
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("interaction-\(UUID())")
+    let fresh = try Library(directory:folder,defaults:prefs)
+    try check(fresh.touchReactions && fresh.wander && fresh.perch && fresh.sedentary && fresh.sedentaryMinutes == 60 &&
+              fresh.focusMinutes == 25 && fresh.restMinutes == 5 && fresh.hideInFullScreen && fresh.quietInCalls &&
+              !fresh.calendarAlerts && fresh.calendarLead == 10 && fresh.hotKeys && fresh.frameRate == FrameRatePolicy(),"新设置的默认值")
+    fresh.wander = false; fresh.sedentaryMinutes = 45; fresh.focusMinutes = 50; fresh.calendarLead = 15
+    fresh.frameRate = FrameRatePolicy(fixed:true,top:60)
+    let reopened = try Library(directory:folder,defaults:prefs)
+    try check(!reopened.wander && reopened.sedentaryMinutes == 45 && reopened.focusMinutes == 50 && reopened.calendarLead == 15 &&
+              reopened.frameRate == FrameRatePolicy(fixed:true,top:60),"新设置可持久保存")
+    try? FileManager.default.removeItem(at:folder)
 }

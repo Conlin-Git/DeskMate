@@ -1,0 +1,200 @@
+import AppKit
+import Carbon.HIToolbox
+import CoreAudio
+import CoreMediaIO
+import CoreVideo
+import EventKit
+
+/// Seconds since the last keyboard, mouse or trackpad input. Needs no permission.
+func secondsSinceLastInput() -> Double {
+    guard let any = CGEventType(rawValue:~0) else { return 0 }
+    return CGEventSource.secondsSinceLastEventType(.combinedSessionState,eventType:any)
+}
+
+/// Window geometry from the window server. Bounds are readable without screen-recording access.
+enum WindowProbe {
+    private static func windows() -> [[String:Any]] {
+        (CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]]) ?? []
+    }
+    private static func frame(_ info: [String:Any]) -> CGRect? {
+        guard let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation:dictionary as CFDictionary),
+              let primary = NSScreen.screens.first?.frame else { return nil }
+        return CGRect(x:bounds.minX,y:primary.maxY-bounds.maxY,width:bounds.width,height:bounds.height)
+    }
+    /// Front-most normal windows of the active application, in AppKit screen coordinates.
+    static func frontWindow() -> (id: Int, frame: CGRect)? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        for info in windows() where (info[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier
+            && (info[kCGWindowLayer as String] as? Int) == 0 && (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.1 {
+            guard let frame = frame(info), frame.width >= 240, frame.height >= 160,
+                  let id = info[kCGWindowNumber as String] as? Int else { continue }
+            return (id,frame)
+        }
+        return nil
+    }
+    /// The current frame of a window, or nil once it is closed, minimised or on another Space.
+    static func frame(of id: Int) -> CGRect? {
+        guard let list = CGWindowListCopyWindowInfo(.optionIncludingWindow,CGWindowID(id)) as? [[String:Any]],
+              let info = list.first, info[kCGWindowIsOnscreen as String] as? Bool == true else { return nil }
+        return frame(info)
+    }
+    /// True when the active application covers the whole of `screen`, menu bar included.
+    static func fullScreen(on screen: NSScreen) -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
+        return windows().contains { info in
+            (info[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier
+                && (info[kCGWindowLayer as String] as? Int) == 0
+                && frame(info).map { abs($0.width-screen.frame.width) < 1 && abs($0.height-screen.frame.height) < 1
+                    && $0.intersects(screen.frame) } == true
+        }
+    }
+}
+
+/// A camera or microphone in use anywhere usually means a call or a meeting.
+enum CallProbe {
+    static func active() -> Bool { cameraRunning() || microphoneRunning() }
+
+    private static func microphoneRunning() -> Bool {
+        var device = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var address = AudioObjectPropertyAddress(mSelector:kAudioHardwarePropertyDefaultInputDevice,
+                                                 mScope:kAudioObjectPropertyScopeGlobal,mElement:kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject),&address,0,nil,&size,&device) == noErr,
+              device != 0 else { return false }
+        var running = UInt32(0)
+        size = UInt32(MemoryLayout<UInt32>.size)
+        address.mSelector = kAudioDevicePropertyDeviceIsRunningSomewhere
+        return AudioObjectGetPropertyData(device,&address,0,nil,&size,&running) == noErr && running != 0
+    }
+
+    private static func cameraRunning() -> Bool {
+        var address = CMIOObjectPropertyAddress(mSelector:CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
+                                                mScope:CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+                                                mElement:CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
+        var size = UInt32(0)
+        guard CMIOObjectGetPropertyDataSize(CMIOObjectID(kCMIOObjectSystemObject),&address,0,nil,&size) == noErr, size > 0 else { return false }
+        var devices = [CMIOObjectID](repeating:0,count:Int(size)/MemoryLayout<CMIOObjectID>.size)
+        var used = UInt32(0)
+        guard CMIOObjectGetPropertyData(CMIOObjectID(kCMIOObjectSystemObject),&address,0,nil,size,&used,&devices) == noErr else { return false }
+        address.mSelector = CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere)
+        return devices.contains { device in
+            var running = UInt32(0)
+            var got = UInt32(0)
+            return CMIOObjectGetPropertyData(device,&address,0,nil,UInt32(MemoryLayout<UInt32>.size),&got,&running) == noErr && running != 0
+        }
+    }
+}
+
+/// System-wide shortcuts through Carbon, which works without accessibility access.
+final class HotKeys {
+    struct Binding { let key: Int, modifiers: Int, action: () -> Void }
+    private static var actions = [UInt32:() -> Void]()
+    private static var handler: EventHandlerRef?
+    private var refs = [EventHotKeyRef]()
+
+    static let toggleTitle = "⌃⌥M", homeTitle = "⌃⌥⇧M"
+    static let bindings: [(key: Int, modifiers: Int)] = [(kVK_ANSI_M,controlKey|optionKey),(kVK_ANSI_M,controlKey|optionKey|shiftKey)]
+
+    func register(_ list: [Binding]) {
+        unregister()
+        if Self.handler == nil {
+            var type = EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
+            InstallEventHandler(GetApplicationEventTarget(),{ _,event,_ in
+                var id = EventHotKeyID()
+                GetEventParameter(event,EventParamName(kEventParamDirectObject),EventParamType(typeEventHotKeyID),nil,
+                                  MemoryLayout<EventHotKeyID>.size,nil,&id)
+                if let action = HotKeys.actions[id.id] { DispatchQueue.main.async(execute:action) }
+                return noErr
+            },1,&type,nil,&Self.handler)
+        }
+        for (index,binding) in list.enumerated() {
+            let id = UInt32(index+1)
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(UInt32(binding.key),UInt32(binding.modifiers),
+                                             EventHotKeyID(signature:OSType(0x4D53_4B41),id:id),GetApplicationEventTarget(),0,&ref)
+            if status == noErr, let ref { refs.append(ref); Self.actions[id] = binding.action }
+        }
+    }
+    func unregister() {
+        refs.forEach { UnregisterEventHotKey($0) }
+        refs.removeAll()
+        Self.actions.removeAll()
+    }
+    deinit { unregister() }
+}
+
+/// Announces calendar events shortly before they start.
+final class CalendarWatch {
+    private let store = EKEventStore()
+    private var timer: Timer?
+    private var announced = Set<String>()
+    var lead = 10
+    var onEvent: ((String, Int) -> Void)?
+
+    static var authorized: Bool {
+        let status = EKEventStore.authorizationStatus(for:.event)
+        if #available(macOS 14.0, *) { return status == .fullAccess || status == .authorized }
+        return status == .authorized
+    }
+    func requestAccess(_ reply: @escaping (Bool) -> Void) {
+        let done: (Bool, Error?) -> Void = { granted,_ in DispatchQueue.main.async { reply(granted) } }
+        if #available(macOS 14.0, *) { store.requestFullAccessToEvents(completion:done) }
+        else { store.requestAccess(to:.event,completion:done) }
+    }
+    func start() {
+        guard timer == nil else { return }
+        let clock = Timer(timeInterval:30,repeats:true) { [weak self] _ in self?.check() }
+        RunLoop.main.add(clock,forMode:.common)
+        timer = clock
+        check()
+    }
+    func stop() { timer?.invalidate(); timer = nil }
+    func check(now: Date = Date()) {
+        guard Self.authorized else { return }
+        let horizon = now.addingTimeInterval(Double(lead)*60)
+        let predicate = store.predicateForEvents(withStart:now,end:horizon.addingTimeInterval(60),calendars:nil)
+        for event in store.events(matching:predicate) where !event.isAllDay && event.startDate > now && event.startDate <= horizon {
+            let key = (event.eventIdentifier ?? event.title ?? "")+"@\(event.startDate.timeIntervalSince1970)"
+            guard announced.insert(key).inserted else { continue }
+            let minutes = max(1,Int((event.startDate.timeIntervalSince(now)/60).rounded()))
+            onEvent?(event.title?.isEmpty == false ? event.title! : "日程",minutes)
+        }
+        if announced.count > 200 { announced.removeAll() }
+    }
+}
+
+/// Frame clock on the refresh of one display. A window display link follows the slowest
+/// screen when refresh rates differ (a 30 Hz monitor held a 120 Hz built-in panel to 30),
+/// so the clock binds to the display that shows the pet and follows it between screens.
+final class DisplayClock {
+    private var link: CVDisplayLink?
+    private let lock = NSLock()
+    private var interval = 1.0/30, last = 0.0, pending = false
+
+    init(display: CGDirectDisplayID?, _ tick: @escaping () -> Void) {
+        if let display { CVDisplayLinkCreateWithCGDisplay(display,&link) } else { CVDisplayLinkCreateWithActiveCGDisplays(&link) }
+        guard let link else { return }
+        CVDisplayLinkSetOutputHandler(link) { [weak self] _,_,_,_,_ in
+            guard let self else { return kCVReturnSuccess }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.lock.lock()
+            let due = !self.pending && now-self.last >= self.interval*0.9
+            if due { self.pending = true; self.last = now }
+            self.lock.unlock()
+            if due {
+                DispatchQueue.main.async {
+                    tick()
+                    self.lock.lock(); self.pending = false; self.lock.unlock()
+                }
+            }
+            return kCVReturnSuccess
+        }
+        CVDisplayLinkStart(link)
+    }
+    func setDisplay(_ id: CGDirectDisplayID) { if let link { CVDisplayLinkSetCurrentCGDisplay(link,id) } }
+    func setRate(_ fps: Float) { lock.lock(); interval = 1/Double(max(1,fps)); lock.unlock() }
+    func stop() { if let link { CVDisplayLinkStop(link) } }
+}

@@ -210,6 +210,55 @@ struct SettingsView:View {
                 Toggle("每 15 分钟聊一句", isOn:$library.chatter)
                 Toggle("点击时回应", isOn:$library.clickReplies)
             }
+            Section("画面") {
+                Picker("帧率", selection:$library.frameRate.fixed) {
+                    Text("自适应").tag(false)
+                    Text("固定").tag(true)
+                }.pickerStyle(.segmented)
+                Picker(library.frameRate.fixed ? "固定为" : "动作时最高", selection:$library.frameRate.top) {
+                    ForEach(FrameRatePolicy.choices, id:\.self) { Text("\($0) 帧").tag($0) }
+                }
+                Text(library.frameRate.fixed
+                     ? "人物显示时始终按这个帧率刷新，最流畅，也最耗电。"
+                     : "做动作、走动和说话时用最高帧率，只有视线跟随鼠标时 30 帧，静止时 15 帧。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("实际帧率不会超过人物所在显示器的刷新率。").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("互动") {
+                Toggle("摸头、握手、拖动时有反应", isOn:$library.touchReactions)
+                Toggle("偶尔在桌面上小跑", isOn:$library.wander)
+                Toggle("偶尔跳到当前窗口上坐一会儿", isOn:$library.perch).disabled(!library.wander)
+                Text("把文字拖到人物身上，每行会记成一条待办。").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("专注与健康") {
+                Stepper("专注时长 \(library.focusMinutes) 分钟", value:$library.focusMinutes, in:10...90, step:5)
+                Stepper("休息时长 \(library.restMinutes) 分钟", value:$library.restMinutes, in:1...30)
+                Toggle("久坐提醒", isOn:$library.sedentary)
+                if library.sedentary {
+                    Picker("连续使用", selection:$library.sedentaryMinutes) {
+                        ForEach(Library.sedentaryChoices, id:\.self) { Text("\($0) 分钟").tag($0) }
+                    }
+                }
+                Text("从菜单栏或右键菜单开始专注。专注期间不闲聊、不走动。").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("勿扰") {
+                Toggle("全屏应用时隐藏", isOn:$library.hideInFullScreen)
+                Toggle("通话或开会时不说话、不走动", isOn:$library.quietInCalls)
+                Text("摄像头或麦克风正在使用时视为通话中。").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("日历") {
+                Toggle("日程开始前提醒", isOn:$library.calendarAlerts)
+                if library.calendarAlerts {
+                    Picker("提前", selection:$library.calendarLead) {
+                        ForEach(Library.calendarLeadChoices, id:\.self) { Text("\($0) 分钟").tag($0) }
+                    }
+                }
+            }
+            Section("快捷键") {
+                Toggle("启用全局快捷键", isOn:$library.hotKeys)
+                LabeledContent("显示或隐藏桌宠", value:HotKeys.toggleTitle)
+                LabeledContent("移回屏幕右下角", value:HotKeys.homeTitle)
+            }
             Section("提醒") {
                 Toggle("每小时整点提醒",isOn:$library.hourly)
                 if library.hourly {

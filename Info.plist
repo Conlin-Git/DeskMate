@@ -35,6 +35,10 @@
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>在日程开始前用气泡提醒你。日程只在本机读取。</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>在日程开始前用气泡提醒你。日程只在本机读取。</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

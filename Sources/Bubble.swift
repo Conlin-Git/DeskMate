@@ -132,16 +132,30 @@ struct BubbleContent: View {
         return (nil,message)
     }
 
+    /// Speech clouds wrap longer messages, such as script notices, at this width.
+    static let lineWidth: CGFloat = 240
+    private static let lineFont = NSFont.systemFont(ofSize:14,weight:.semibold)
+    private static func wraps(_ line: String) -> Bool {
+        (line as NSString).size(withAttributes:[.font:lineFont]).width > lineWidth
+    }
+
     static func size(tasks: [PetTask], message: String, compact: Bool) -> CGSize {
         if compact {
-            let font = NSFont.systemFont(ofSize:14,weight:.semibold)
+            let font = lineFont
             let text = companionText(message)
-            let textWidth = (text.line as NSString).size(withAttributes:[.font:font]).width
+            let line = (text.line as NSString).size(withAttributes:[.font:font])
             let headerWidth = ((text.title ?? "") as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:11,weight:.medium)]).width
-            return CGSize(width:ceil(max(headerWidth,textWidth))+48,height:text.title == nil ? 63 : 80)
+            let header: CGFloat = text.title == nil ? 0 : 17
+            guard line.width > lineWidth else {
+                return CGSize(width:ceil(max(headerWidth,line.width))+48,height:63+header)
+            }
+            // Several lines need extra room: the cloud's corners curve in more than its edges.
+            let wrapped = (text.line as NSString).boundingRect(with:NSSize(width:lineWidth,height:.greatestFiniteMagnitude),
+                                                               options:[.usesLineFragmentOrigin],attributes:[.font:font])
+            return CGSize(width:lineWidth+64,height:ceil(wrapped.height)+63+header+18-ceil(line.height))
         }
         let extra = message.isEmpty ? 0 : 56
-        return CGSize(width:264,height:tasks.isEmpty ? 112 : min(290,90+extra+tasks.count*50))
+        return CGSize(width:264,height:tasks.isEmpty ? 126 : min(320,118+extra+tasks.count*50))
     }
 
     var body: some View {
@@ -155,17 +169,30 @@ struct BubbleContent: View {
                             Text(title).font(.system(size:11,weight:.medium))
                                 .foregroundStyle(Color(red:0.42,green:0.31,blue:0.25))
                         }
-                        RevealedText(full:text.line,visible:words.message).font(.system(size:14,weight:.semibold))
+                        if Self.wraps(text.line) {
+                            RevealedText(full:text.line,visible:words.message).font(.system(size:14,weight:.semibold))
+                                .fixedSize(horizontal:false,vertical:true)
+                                .frame(width:Self.lineWidth,alignment:.leading)
+                        } else {
+                            RevealedText(full:text.line,visible:words.message).font(.system(size:14,weight:.semibold))
+                        }
                     }.fixedSize()
                         .frame(maxWidth:.infinity,maxHeight:.infinity)
                         .contentShape(cloud)
                 }.buttonStyle(.plain).accessibilityHint("关闭气泡")
             } else {
+                // The cloud's corners curve in further as it grows, so the margins follow its size.
+                GeometryReader { box in
                 VStack(alignment:.leading,spacing:6) {
-                    HStack {
+                    HStack(alignment:.firstTextBaseline) {
                         Text("Misaka 提醒您").font(.caption.bold())
+                            .foregroundStyle(Color(red:0.42,green:0.31,blue:0.25))
                         Spacer()
-                        Button(action:close){Image(systemName:"xmark")}.buttonStyle(.plain).accessibilityLabel("关闭提醒")
+                        Button(action:close){
+                            Image(systemName:"xmark").font(.system(size:9,weight:.bold))
+                                .foregroundStyle(Color(red:0.55,green:0.44,blue:0.37))
+                                .frame(width:18,height:18).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel("关闭提醒")
                     }
                     if !message.isEmpty { RevealedText(full:message,visible:words.message).lineLimit(4) }
                     if !tasks.isEmpty {
@@ -179,8 +206,10 @@ struct BubbleContent: View {
                         }
                     }
                     Text("点击 Misaka 收起").font(.caption2).foregroundStyle(.secondary)
-                }.padding(.horizontal,29).padding(.vertical,23)
+                }.padding(.leading,box.size.width*0.15).padding(.trailing,box.size.width*0.13)
+                    .padding(.top,box.size.height*0.22+3).padding(.bottom,box.size.height*0.14+6)
                     .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                }
             }
         }
         .foregroundStyle(Color(red:0.23,green:0.17,blue:0.14))

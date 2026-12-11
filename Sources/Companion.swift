@@ -2,6 +2,8 @@ import AppKit
 
 enum CompanionOccasion: String {
     case boot, unlock, chat, click
+    /// A one-off message from a script, a dropped to-do or the calendar, shown like a line of speech.
+    case notice
 }
 
 // One deadline per active session. Repeated notifications and missed intervals

@@ -14,6 +14,7 @@ final class PetSpeech {
     private var rate = 1.0
     private var didStart = false, previousCount = -1
     private(set) var opening = 0.0
+    var speaking: Bool { current != nil }
     var progressed: ((Source,String)->Void)?
     var completed: ((Source)->Void)?
 

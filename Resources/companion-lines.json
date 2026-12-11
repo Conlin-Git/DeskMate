@@ -597,5 +597,112 @@
     ],
     "action": "CrossPeace",
     "pinned": true
+  },
+  {
+    "id": "touch.head",
+    "scene": "touch",
+    "part": "head",
+    "mood": "smile",
+    "lines": [
+      "头发要被揉乱啦！",
+      "摸头要排队哦。",
+      "好啦好啦，知道你在。",
+      "再摸就不长个子了！"
+    ]
+  },
+  {
+    "id": "touch.hand",
+    "scene": "touch",
+    "part": "hand",
+    "mood": "smile",
+    "lines": [
+      "击掌！啪！",
+      "握手成功～",
+      "手给你，一起加油！",
+      "掌心借你一点好运。"
+    ]
+  },
+  {
+    "id": "touch.feet",
+    "scene": "touch",
+    "part": "feet",
+    "mood": "angry",
+    "lines": [
+      "别踩我的鞋啦！",
+      "脚下留情～",
+      "鞋带没松吧？",
+      "哎，我站得好好的。"
+    ]
+  },
+  {
+    "id": "carry.lift",
+    "scene": "carry",
+    "mood": "smile",
+    "lines": [
+      "哇，放我下来！",
+      "飞起来啦～",
+      "慢点慢点！",
+      "要带我去哪儿？"
+    ]
+  },
+  {
+    "id": "carry.dizzy",
+    "scene": "dizzy",
+    "mood": "angry",
+    "lines": [
+      "头好晕……",
+      "转、转圈圈了。",
+      "别晃啦，眼前全是星星。"
+    ]
+  },
+  {
+    "id": "perch.sit",
+    "scene": "perch",
+    "mood": "smile",
+    "lines": [
+      "这里视野不错！",
+      "借你的窗口坐一会儿。",
+      "我在上面看着你哦。"
+    ]
+  },
+  {
+    "id": "health.sedentary",
+    "scene": "sedentary",
+    "mood": "smile",
+    "lines": [
+      "坐了好久啦，起来动动？",
+      "伸个懒腰再继续吧。",
+      "站起来走两步，我等你。",
+      "肩膀酸了吧？活动一下！"
+    ]
+  },
+  {
+    "id": "focus.start",
+    "scene": "focusStart",
+    "mood": "smile",
+    "lines": [
+      "专注开始，我不吵你。",
+      "开工！我在旁边安静坐着。",
+      "这一轮加油，结束叫你。"
+    ]
+  },
+  {
+    "id": "focus.end",
+    "scene": "focusEnd",
+    "mood": "smile",
+    "lines": [
+      "时间到！休息一下吧。",
+      "这一轮辛苦啦！",
+      "专注完成，喝口水吧。"
+    ]
+  },
+  {
+    "id": "focus.rest",
+    "scene": "restEnd",
+    "mood": "smile",
+    "lines": [
+      "休息结束，再来一轮？",
+      "歇好了吗？继续吧。"
+    ]
   }
 ]

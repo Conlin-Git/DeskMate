@@ -11,11 +11,25 @@ final class PetPanel:NSPanel {
 }
 
 final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDelegate, NSMenuItemValidation {
-    private var panel:PetPanel!, view:PetView!, item:NSStatusItem!, timer:Timer?
-    private var queuedURL:URL?
+    private var panel:PetPanel!, view:PetView!, item:NSStatusItem!
+    private var queuedCommands:[PetCommand]=[]
     private var stopClock: (() -> Void)?
     private var setClockRate: ((Float) -> Void)?
-    private var clockRate: Float = 30
+    private var clock: DisplayClock?
+    private var clockRate = Float(PetView.motionRate)
+    private let hotKeys = HotKeys()
+    private let calendarWatch = CalendarWatch()
+    private var activity = ActivityMonitor()
+    private var focus = FocusTimer()
+    private enum TripKind { case stroll, hopUp(window:Int, offset:CGFloat), hopDown }
+    private var trip: (path:PetTrip, kind:TripKind)?
+    private var perch: (window:Int, offset:CGFloat, until:Double, lostAt:Double?)?
+    private var groundOrigin: NSPoint?
+    private var userHidden = false, fullScreenHidden = false, inCall = false
+    private var shownOnDesktop = true
+    private var nextProbe = 0.0, nextPerchProbe = 0.0, nextFrontCheck = 0.0
+    private var hoverSince: Double?
+    private var carried = false
     private var lastMouse = NSPoint.zero
     private var mouseMovedAt = 0.0
     private var nextAutoAction = 0.0
@@ -78,15 +92,19 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             panel.delegate=self
             NotificationCenter.default.addObserver(self,selector:#selector(screenLayoutChanged(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
             view.onAction = { [weak self] a in self?.play(a) }
-            view.onTap = { [weak self] in self?.desktopTap() }
-            view.onMoved = { [weak self] in
+            view.onTap = { [weak self] part in self?.desktopTap(part) }
+            view.onLift = { [weak self] in self?.lifted() }
+            view.onMoved = { [weak self] shaken in
                 guard let self else { return }
                 if self.resizeAfterDrag {
                     self.resizeAfterDrag=false
                     self.resizePet()
                 }
+                self.groundOrigin=self.panel.frame.origin
                 self.savePosition()
+                self.landed(shaken:shaken)
             }
+            view.onDropText = { [weak self] text in self?.addDroppedTasks(text) }
             view.onMenu = { [weak self] e in
                 guard let self else{return}
                 NSMenu.popUpContextMenu(self.makePetMenu(),with:e,for:self.view)
@@ -100,21 +118,11 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             item.button?.image=image;item.button?.toolTip="Misaka";item.menu=makeStatusMenu()
             panel.orderFrontRegardless()
             nextAutoAction=ProcessInfo.processInfo.systemUptime+15
-            if #available(macOS 14.0, *) {
-                let link=panel.displayLink(target:self,selector:#selector(displayFrame))
-                link.preferredFrameRateRange=CAFrameRateRange(minimum:15,maximum:30,preferred:30)
-                link.add(to:.main,forMode:.common)
-                stopClock={link.invalidate()}
-                setClockRate={ fps in link.preferredFrameRateRange=CAFrameRateRange(minimum:min(fps,15),maximum:fps,preferred:fps) }
-            } else {
-                setClockRate={ [weak self] fps in
-                    guard let self else { return }
-                    self.timer?.invalidate()
-                    let clock=Timer(timeInterval:1.0/Double(fps),repeats:true){ [weak self] _ in self?.displayFrame() }
-                    RunLoop.main.add(clock,forMode:.common);self.timer=clock
-                }
-                setClockRate?(30)
-            }
+            let clock=DisplayClock(display:petDisplay) { [weak self] in self?.displayFrame() }
+            self.clock=clock
+            stopClock={clock.stop()}
+            setClockRate={ fps in clock.setRate(fps) }
+            setClockRate?(Float(PetView.motionRate))
             taskSubscription=library.$tasks.sink { [weak self] tasks in
                 guard let self, !self.shownTasks.isEmpty else {return}
                 self.updateReminders(self.shownTasks.compactMap { shown in
@@ -135,22 +143,39 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
                 default: self.armBubbleTimer(seconds:2)
                 }
             }
-            session.changed = { [weak self] available,greet in self?.sessionChanged(available,greetOnReturn:greet) }
+            session.changed = { [weak self] _,greet in self?.refreshVisibility(greet:greet) }
+            shownOnDesktop = session.available
+            groundOrigin = panel.frame.origin
+            activity.reset(now:ProcessInfo.processInfo.systemUptime)
+            library.onActivityChange = { [weak self] in self?.activity.reset(now:ProcessInfo.processInfo.systemUptime) }
+            library.onHotKeysChange = { [weak self] in self?.applyHotKeys() }
+            library.onCalendarChange = { [weak self] in self?.applyCalendar() }
+            calendarWatch.onEvent = { [weak self] title,minutes in
+                guard let self else { return }
+                self.announce(DialogueText.reminderPrefix+"「\(title)」\(minutes) 分钟后开始",
+                              action:self.library.defaultReminderAction,seconds:15)
+            }
+            applyHotKeys()
+            applyCalendar()
             reminders.wake()
-            if let url=queuedURL {queuedURL=nil;handleActionURL(url)}
+            let queued=queuedCommands;queuedCommands=[]
+            queued.forEach(handle)
         } catch {
             let alert=NSAlert();alert.messageText="桌宠未能启动";alert.informativeText=error.localizedDescription
             alert.runModal();NSApp.terminate(nil)
         }
     }
     func application(_ application:NSApplication,open urls:[URL]) {
-        for url in urls where PetAction.command(url) != nil || url.absoluteString.lowercased()=="misakapet://action/auto" {
-            if view == nil {queuedURL=url} else {handleActionURL(url)}
+        for command in urls.compactMap(PetCommand.parse) {
+            if view == nil {queuedCommands.append(command)} else {handle(command)}
         }
     }
-    private func handleActionURL(_ url:URL) {
-        if let action=PetAction.command(url) {pin(action)}
-        else {resumeAutomatic()}
+    private func handle(_ command:PetCommand) {
+        switch command {
+        case .action(let action): pin(action)
+        case .auto: resumeAutomatic()
+        case .say(let text,let action): announce(text,action:action,seconds:min(20,max(5,Double(text.count)*0.35+3)))
+        }
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
         panel?.orderFrontRegardless();openStudio();return true
@@ -166,9 +191,11 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             view.mouthOpening = speech.opening
             view.conversationMood = speakingMood
         }
+        probeSurroundings(now)
+        advanceTrip(now)
         // Nothing on screen to draw: keep the schedule running, skip the rig and the renderer.
-        let petVisible = session.available && panel.occlusionState.contains(.visible)
-        if petVisible { view.tick(now) }
+        let petVisible = shownOnDesktop && panel.occlusionState.contains(.visible)
+        if petVisible { view.tick(now); updatePointer(now) }
         if wasDancing && !view.player.isDancing {nextAutoAction=now+15}
         let previewing = settings?.occlusionState.contains(.visible) == true && studio?.tab == 0
         if previewing { studio?.preview?.tick(now) }
@@ -177,23 +204,29 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         if previous != view.player.action {
             item.button?.toolTip=view.player.action.map { "Misaka · "+$0.title } ?? "Misaka"
         }
-        if now >= nextAutoAction, view.player.action == nil, view.animated {
+        if now >= nextAutoAction, view.player.action == nil, view.animated, trip == nil, !view.isTracking {
             nextAutoAction=now+15
-            let alternatives=view.slots.filter{$0 != lastAction}
-            if let action=(alternatives.isEmpty ? view.slots:alternatives).randomElement() {play(action)}
+            if !wander(now) {
+                let alternatives=view.slots.filter{$0 != lastAction}
+                if let action=(alternatives.isEmpty ? view.slots:alternatives).randomElement() {play(action)}
+            }
         }
 
     }
-    /// 30 fps while something moves, 15 fps for the idle breath, 5 fps when nothing is visible.
+    /// Up to 120 fps while the body moves, 30 fps while only the gaze follows the pointer,
+    /// 15 fps for the idle breath and a still bubble, 5 fps when nothing is visible.
     private func adaptFrameRate(now:Double,petVisible:Bool,previewing:Bool) {
         let mouse=NSEvent.mouseLocation
         if mouse != lastMouse { lastMouse=mouse; mouseMovedAt=now }
-        let busy = view.player.action != nil || previewing || speech.opening > 0 || pendingLine != nil
-            || bubble?.isVisible == true || now-mouseMovedAt < 0.6
-        let rate: Float = !petVisible && !previewing ? 5 : (busy ? 30 : 15)
+        let moving = view.player.action != nil || previewing || speech.speaking || pendingLine != nil
+            || trip != nil || perch != nil
+        let rate = library.frameRate.rate(visible:petVisible || previewing,moving:moving,following:now-mouseMovedAt < 0.6)
         guard rate != clockRate else { return }
         clockRate=rate
         setClockRate?(rate)
+        // SceneKit redraws on its own loop at this rate, so it must follow the clock as well.
+        view.preferredFramesPerSecond=Int(rate)
+        studio?.preview?.preferredFramesPerSecond=Int(rate)
     }
     private func play(_ action:PetAction, repeating:Bool=false) {
         guard view.animated, repeating || (!view.player.repeating && !view.player.isDancing) else{return}
@@ -215,6 +248,8 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         let menu=NSMenu()
         menu.delegate=self
         addPlaybackItems(to:menu)
+        menu.addItem(.separator())
+        addFocusItem(to:menu)
         menu.addItem(.separator())
         addMenuItem("恢复正面视角",action:#selector(resetCamera),to:menu)
         addMenuItem("设置…",action:#selector(openStudio),to:menu)
@@ -240,8 +275,13 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         menu.addItem(.separator())
         addPlaybackItems(to:menu)
         menu.addItem(.separator())
+        addFocusItem(to:menu)
+        menu.addItem(.separator())
         let settings=menu.addItem(withTitle:"设置…",action:#selector(openStudio),keyEquivalent:",");settings.target=self
-        addMenuItem("移回屏幕右下角",action:#selector(moveHome),to:menu)
+        let hide=menu.addItem(withTitle:"隐藏桌宠",action:#selector(toggleHidden),keyEquivalent:"m")
+        hide.keyEquivalentModifierMask=[.control,.option];hide.target=self;hide.tag=81
+        let home=menu.addItem(withTitle:"移回屏幕右下角",action:#selector(moveHome),keyEquivalent:"M")
+        home.keyEquivalentModifierMask=[.control,.option];home.target=self
         menu.addItem(.separator())
         let quit=menu.addItem(withTitle:"退出 Misaka",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q");quit.target=NSApp
         return menu
@@ -250,7 +290,9 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         let active=view?.player.action
         let mode = view.player.isDancing ? "随机跳舞" : (view.player.repeating ? "固定播放" : "正在播放")
         menu.item(withTag:78)?.state=(view.player.repeating || view.player.isDancing) ? .off:.on
-        menu.item(withTag:77)?.title=active.map{mode+" · "+$0.title} ?? (activeProfile.name+" · 待机")
+        menu.item(withTag:77)?.title=focusStatus ?? active.map{mode+" · "+$0.title} ?? (activeProfile.name+" · 待机")
+        menu.item(withTag:80)?.title=focusMenuTitle
+        menu.item(withTag:81)?.title=userHidden ? "显示桌宠" : "隐藏桌宠"
         for row in menu.items where row.representedObject != nil {
             row.isEnabled=view.animated
             row.state=(view.player.repeating && active?.rawValue == row.representedObject as? String) ? .on:.off
@@ -350,6 +392,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private func sessionChanged(_ available: Bool, greetOnReturn: Bool) {
         companion.session(available,now:ProcessInfo.processInfo.systemUptime,greetOnReturn:greetOnReturn)
         if available {
+            activity.reset(now:ProcessInfo.processInfo.systemUptime)
             awayDuration = leftDesktop.map { max(0,Date().timeIntervalSince($0)) }; leftDesktop = nil
             if !shownTasks.isEmpty {
                 presentReminders(shownTasks)
@@ -386,17 +429,21 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         let busy = !shownTasks.isEmpty || !hourlyMessage.isEmpty
         guard let kind = companion.take(now:now,greetings:library.greetings,chat:library.chatter,busy:busy) else { return }
         if kind == .boot, let boot = DesktopSession.bootID { defaults.set(boot,forKey:"welcomedBoot") }
+        if quiet { return }
         if let line = selectLine(kind) { showLine(line,occasion:kind) }
     }
     private func selectLine(_ kind: CompanionOccasion, action: PetAction? = nil, pinned: Bool = false, rapid: Bool = false) -> DialogueLine? {
         book.pick(kind,action:action,pinned:pinned,rapid:rapid,hour:Calendar.current.component(.hour,from:Date()),away:awayDuration)
     }
-    private func desktopTap() {
-        guard session.available else {return}
+    private func desktopTap(_ part: BodyPart = .body) {
+        guard shownOnDesktop else {return}
+        if case .stroll? = trip?.kind { endTrip() }
         let acknowledging = !shownTasks.isEmpty || (occasion == nil && !hourlyMessage.isEmpty)
         if acknowledging {
             closeBubble()
             clickRhythm=ClickRhythm()
+        } else if part != .body, touch(part) {
+            return
         } else if !library.clickReplies {
             view.randomAction()
             return
@@ -427,7 +474,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         renderBubble()
     }
     private func presentReminders(_ tasks:[PetTask]) {
-        guard session.available,let first=tasks.first else {return}
+        guard shownOnDesktop,let first=tasks.first else {return}
         speech.cancel {source in
             if case .task = source {return true}
             return source == .hourly
@@ -484,7 +531,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             words.message=nil
             hourlyMessage=message
             armBubbleTimer(seconds:Double(ReminderPlan.defaultDuration))
-            if shownTasks.isEmpty && session.available {
+            if shownTasks.isEmpty && shownOnDesktop {
                 words.message = ""
                 speech.enqueue(message,from:.hourly)
                 if let action=library.defaultReminderAction {play(action)}
@@ -516,7 +563,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         bubbleTimer?.invalidate();bubbleTimer=nil;hourlyMessage="";shownTasks=[];bubble?.orderOut(nil)
     }
     private func placeBubble(){
-        guard session.available,let b = bubble, let size = bubbleSize, let screen = panel.screen?.visibleFrame else { return }
+        guard shownOnDesktop,let b = bubble, let size = bubbleSize, let screen = panel.screen?.visibleFrame else { return }
         if let pendingLine, ProcessInfo.processInfo.systemUptime < pendingLine.readyAt {
             if b.isVisible { b.orderOut(nil) }
             return
@@ -562,13 +609,25 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         }
     }
     @objc private func resetCamera(){view.resetView()}
-    @objc private func moveHome(){placeWindow(restore:false);savePosition()}
+    @objc private func moveHome(){
+        endTrip()
+        if perch != nil { leavePerch() }
+        placeWindow(restore:false);groundOrigin=panel.frame.origin;savePosition()
+    }
+    /// The display that shows the pet, for the frame clock.
+    private var petDisplay: CGDirectDisplayID? {
+        (panel?.screen ?? NSScreen.main)?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
     func windowDidChangeScreen(_ notification:Notification) {
         guard (notification.object as? NSWindow) === panel else { return }
+        if let id = petDisplay { clock?.setDisplay(id) }
         if view.movedWindow { resizeAfterDrag=true }
         else { resizePet() }
     }
-    @objc private func screenLayoutChanged(_ notification:Notification) {resizePet()}
+    @objc private func screenLayoutChanged(_ notification:Notification) {
+        if let id = petDisplay { clock?.setDisplay(id) }
+        resizePet()
+    }
     private func resizePet() {fitPet(keepOrigin:false)}
     private func fitPet(keepOrigin:Bool) {
         guard let panel,let view,let screen=panel.screen ?? NSScreen.main else{return}
@@ -596,6 +655,330 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         let screen=(NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x:0,y:0,width:1280,height:800)
         panel.setFrameOrigin(NSPoint(x:screen.maxX-size.width-12,y:screen.minY+6))
     }
-    private func savePosition(){ defaults.set(NSStringFromPoint(panel.frame.origin),forKey:"petOrigin") }
-    func applicationWillTerminate(_ notification:Notification){speech.cancel { _ in true };stopClock?();timer?.invalidate();if panel != nil {savePosition()}}
+    /// A window perch or a hop in progress is temporary; restarts begin on the ground.
+    private func savePosition(){
+        let origin = perch == nil && trip == nil ? panel.frame.origin : (groundOrigin ?? panel.frame.origin)
+        defaults.set(NSStringFromPoint(origin),forKey:"petOrigin")
+    }
+    func applicationWillTerminate(_ notification:Notification){
+        speech.cancel { _ in true };stopClock?();hotKeys.unregister();calendarWatch.stop()
+        if panel != nil {savePosition()}
+    }
+
+
+    // MARK: Visibility and quiet time
+
+    /// In a call or meeting, or in a focus session: companion lines and wandering pause.
+    private var quiet: Bool { inCall || focus.phase == .focus }
+    private var petScreen: NSScreen? {
+        NSScreen.screens.max { a,b in a.frame.intersection(panel.frame).width*a.frame.intersection(panel.frame).height
+            < b.frame.intersection(panel.frame).width*b.frame.intersection(panel.frame).height } ?? NSScreen.main
+    }
+    private func refreshVisibility(greet: Bool = false) {
+        let hidden = userHidden || fullScreenHidden
+        if hidden { if panel.isVisible { panel.orderOut(nil) } }
+        else if !panel.isVisible { panel.orderFrontRegardless() }
+        let visible = session.available && !hidden
+        guard visible != shownOnDesktop else { return }
+        shownOnDesktop = visible
+        if !visible { endTrip(); hoverSince = nil; view.hovering = false }
+        sessionChanged(visible,greetOnReturn:greet && session.available)
+    }
+    @objc private func toggleHidden() { userHidden.toggle(); refreshVisibility() }
+    private func applyHotKeys() {
+        guard library.hotKeys else { hotKeys.unregister(); return }
+        let actions: [() -> Void] = [{ [weak self] in self?.toggleHidden() },
+                                     { [weak self] in if self?.userHidden == true { self?.toggleHidden() }; self?.moveHome() }]
+        hotKeys.register(zip(HotKeys.bindings,actions).map { HotKeys.Binding(key:$0.0.key,modifiers:$0.0.modifiers,action:$0.1) })
+    }
+    private func applyCalendar() {
+        calendarWatch.lead = library.calendarLead
+        guard library.calendarAlerts else { calendarWatch.stop(); return }
+        if CalendarWatch.authorized { calendarWatch.start(); return }
+        calendarWatch.requestAccess { [weak self] granted in
+            guard let self else { return }
+            if granted { self.calendarWatch.start() }
+            else {
+                self.library.calendarAlerts = false
+                self.library.error = "需要在系统设置的「隐私与安全性 → 日历」中允许 Misaka 访问日历。"
+            }
+        }
+    }
+    /// Full-screen apps, calls, the focus timer, input idleness and the window perch.
+    private func probeSurroundings(_ now: Double) {
+        if perch != nil, now >= nextPerchProbe { nextPerchProbe = now+1.0/30; followPerch(now) }
+        guard now >= nextProbe else { return }
+        nextProbe = now+1
+        let full = library.hideInFullScreen && petScreen.map(WindowProbe.fullScreen(on:)) == true
+        if full != fullScreenHidden { fullScreenHidden = full; refreshVisibility() }
+        inCall = library.quietInCalls && CallProbe.active()
+        if let event = focus.update(now:Date().timeIntervalSinceReferenceDate,restMinutes:library.restMinutes) { focusChanged(event) }
+        guard shownOnDesktop else { return }
+        let limit = library.sedentary ? Double(library.sedentaryMinutes*60) : nil
+        switch activity.update(now:now,idle:secondsSinceLastInput(),interval:limit) {
+        case .returned(let away)?:
+            guard library.greetings, !quiet, occasion == nil, shownTasks.isEmpty, hourlyMessage.isEmpty else { break }
+            awayDuration = away
+            if let line = selectLine(.unlock) { showLine(line,occasion:.unlock) }
+        case .sedentary?:
+            guard !quiet, occasion == nil, shownTasks.isEmpty, hourlyMessage.isEmpty, perch == nil, trip == nil,
+                  let line = book.pick(scene:"sedentary") else { break }
+            if view.animated, !view.player.repeating, !view.player.isDancing, let stretch = PetAction(rawValue:"Arm_Stretching") { play(stretch) }
+            showLine(line,occasion:.chat,delay:0.4)
+        case nil: break
+        }
+    }
+
+    // MARK: Pointer: click-through, hover and touch
+
+    /// Clicks on the transparent margin reach the windows behind the pet.
+    private func updatePointer(_ now: Double) {
+        if view.isTracking { panel.ignoresMouseEvents = false; return }
+        let mouse = NSEvent.mouseLocation
+        let over = panel.frame.contains(mouse) && view.hitsCharacter(screenPoint:mouse)
+        if panel.ignoresMouseEvents == over { panel.ignoresMouseEvents = !over }
+        if over && NSEvent.pressedMouseButtons == 0 && view.player.action == nil {
+            if hoverSince == nil { hoverSince = now }
+        } else { hoverSince = nil }
+        let hovering = hoverSince.map { now-$0 > 0.6 } ?? false
+        if view.hovering != hovering { view.hovering = hovering }
+    }
+    private static let touchActions: [BodyPart:String] = [.head:"Bashful",.hand:"Waving",.feet:"Pouting"]
+    /// A tap on the head, a hand or the feet gets its own action and line.
+    private func touch(_ part: BodyPart) -> Bool {
+        guard library.touchReactions, view.animated, !view.player.repeating, !view.player.isDancing, perch == nil else { return false }
+        let response = clickRhythm.tap(at:ProcessInfo.processInfo.systemUptime)
+        guard response != .quiet else { return true }
+        if occasion != nil { clearTransient() }
+        if response == .rapid {
+            if library.clickReplies, let line = selectLine(.click,rapid:true) { showLine(line,occasion:.click) }
+            return true
+        }
+        if let action = Self.touchActions[part].flatMap(PetAction.init(rawValue:)) { play(action) } else { view.randomAction() }
+        if library.clickReplies, let line = book.pick(scene:"touch",part:part.rawValue) { showLine(line,occasion:.click,delay:0.25) }
+        return true
+    }
+    private func lifted() {
+        endTrip()
+        if perch != nil {
+            // Stand up from the window edge before being carried; the chair stays hidden until she lands.
+            perch = nil
+            view.player.returnToIdle(at:ProcessInfo.processInfo.systemUptime)
+        }
+        hoverSince = nil
+        guard shownOnDesktop, library.touchReactions, view.animated, !view.player.repeating, !view.player.isDancing,
+              let cheer = PetAction(rawValue:"Cheering") else { return }
+        carried = true
+        play(cheer,repeating:true)
+        if library.clickReplies, let line = book.pick(scene:"carry") { showLine(line,occasion:.click) }
+    }
+    private func landed(shaken: Bool) {
+        view.player.character.chairHidden = false
+        guard carried else { return }
+        carried = false
+        view.player.returnToIdle(at:ProcessInfo.processInfo.systemUptime)
+        if shaken {
+            play(.annoyed)
+            if library.clickReplies, let line = book.pick(scene:"dizzy") { showLine(line,occasion:.click) }
+        } else { play(.jump) }
+    }
+
+    // MARK: Wandering and window perches
+
+    private func wander(_ now: Double) -> Bool {
+        guard library.wander, shownOnDesktop, !quiet, perch == nil, !userHidden,
+              shownTasks.isEmpty, hourlyMessage.isEmpty, pendingLine == nil else { return false }
+        let roll = Double.random(in:0..<1)
+        if roll < 0.06, library.perch, startPerch(now) { return true }
+        if roll < 0.18, startStroll(now) { return true }
+        return false
+    }
+    private func startStroll(_ now: Double) -> Bool {
+        guard let screen = petScreen?.visibleFrame else { return false }
+        let f = panel.frame
+        let low = screen.minX, high = screen.maxX-f.width
+        let room = (left: f.minX-low, right: high-f.minX)
+        let choices = [(CGFloat(-1),room.left),(CGFloat(1),room.right)].filter { $0.1 >= 100 }
+        guard let (direction,space) = choices.randomElement() else { return false }
+        let target = f.minX+direction*min(space,CGFloat.random(in:140...380))
+        trip = (PetTrip.stroll(from:f.origin,toX:target,start:now,speed:view.pointsPerUnit*1.1),.stroll)
+        view.heading = view.yaw+Float(direction)*1.2
+        play(.run,repeating:true)
+        return true
+    }
+    private func startPerch(_ now: Double) -> Bool {
+        guard view.imported == nil, let seat = view.player.character.seatHeight, let window = WindowProbe.frontWindow(),
+              let screen = NSScreen.screens.first(where:{ $0.frame.intersects(window.frame) })?.visibleFrame else { return false }
+        let f = panel.frame
+        let x = CGFloat.random(in:window.frame.minX...max(window.frame.minX,window.frame.maxX-f.width))
+        guard let origin = PetPerch.origin(on:window.frame,pet:f.size,feet:view.height(ofLevel:seat),currentX:x,screen:screen),
+              hypot(origin.x-f.minX,origin.y-f.minY) > 40 else { return false }
+        groundOrigin = f.origin
+        view.player.character.chairHidden = true
+        play(.sit,repeating:true)
+        trip = (PetTrip.hop(from:f.origin,to:origin,start:now,height:f.height*0.3),.hopUp(window:window.id,offset:origin.x-window.frame.minX))
+        return true
+    }
+    /// Keeps the pet seated on her window as it moves; she hops down once it closes, moves away or loses focus.
+    private func followPerch(_ now: Double) {
+        guard let current = perch, trip == nil, !view.isTracking else { return }
+        guard library.perch, now < current.until, let frame = WindowProbe.frame(of:current.window),
+              let seat = view.player.character.seatHeight else { leavePerch(); return }
+        if now >= nextFrontCheck {
+            nextFrontCheck = now+1
+            if WindowProbe.frontWindow()?.id == current.window { perch?.lostAt = nil }
+            else if current.lostAt == nil { perch?.lostAt = now }
+        }
+        if let lost = perch?.lostAt, now-lost > 8 { leavePerch(); return }
+        let size = panel.frame.size
+        let target = NSPoint(x:frame.minX+current.offset,y:frame.maxY-view.height(ofLevel:seat))
+        guard let screen = NSScreen.screens.first(where:{ $0.frame.contains(NSPoint(x:target.x+size.width/2,y:target.y+1)) })?.visibleFrame,
+              target.y+size.height <= screen.maxY, target.y >= screen.minY else { leavePerch(); return }
+        if hypot(target.x-panel.frame.minX,target.y-panel.frame.minY) > 0.5 { panel.setFrameOrigin(target) }
+    }
+    private func leavePerch() {
+        guard perch != nil else { return }
+        perch = nil
+        let now = ProcessInfo.processInfo.systemUptime
+        let f = panel.frame
+        guard let screen = petScreen?.visibleFrame else { view.player.character.chairHidden = false; return }
+        var ground = groundOrigin ?? NSPoint(x:f.minX,y:screen.minY+6)
+        if !screen.contains(NSPoint(x:ground.x+f.width/2,y:ground.y+1)) { ground = NSPoint(x:f.minX,y:screen.minY+6) }
+        ground.x = min(screen.maxX-f.width,max(screen.minX,ground.x))
+        view.player.returnToIdle(at:now)
+        trip = (PetTrip.hop(from:f.origin,to:ground,start:now,height:36),.hopDown)
+    }
+    private func advanceTrip(_ now: Double) {
+        guard let current = trip, !view.isTracking else { return }
+        let p = current.path.point(at:now)
+        panel.setFrameOrigin(NSPoint(x:p.x,y:p.y))
+        guard current.path.done(at:now) else { return }
+        trip = nil
+        switch current.kind {
+        case .stroll:
+            view.heading = 0
+            view.player.returnToIdle(at:now)
+            nextAutoAction = now+15
+            groundOrigin = panel.frame.origin
+            savePosition()
+        case .hopUp(let window,let offset):
+            perch = (window,offset,now+Double.random(in:90...240),nil)
+            if library.clickReplies, !quiet, occasion == nil, let line = book.pick(scene:"perch") { showLine(line,occasion:.click) }
+        case .hopDown:
+            view.player.character.chairHidden = false
+            nextAutoAction = now+15
+            groundOrigin = panel.frame.origin
+            savePosition()
+        }
+    }
+    private func endTrip() {
+        guard let current = trip else { return }
+        trip = nil
+        let now = ProcessInfo.processInfo.systemUptime
+        switch current.kind {
+        case .stroll:
+            view.heading = 0
+            view.player.returnToIdle(at:now)
+        case .hopUp:
+            view.player.character.chairHidden = false
+            view.player.returnToIdle(at:now)
+        case .hopDown:
+            view.player.character.chairHidden = false
+        }
+        groundOrigin = panel.frame.origin
+    }
+
+    // MARK: Focus sessions
+
+    private func addFocusItem(to menu: NSMenu) {
+        let row = menu.addItem(withTitle:focusMenuTitle,action:#selector(toggleFocus),keyEquivalent:"")
+        row.target = self; row.tag = 80
+    }
+    private var focusMenuTitle: String {
+        let left = Int((focus.remaining(now:Date().timeIntervalSinceReferenceDate)/60).rounded(.up))
+        switch focus.phase {
+        case .focus?: return "结束专注（还剩 \(left) 分钟）"
+        case .rest?: return "结束休息（还剩 \(left) 分钟）"
+        case nil: return "开始专注 \(library.focusMinutes) 分钟"
+        }
+    }
+    private var focusStatus: String? {
+        let left = Int((focus.remaining(now:Date().timeIntervalSinceReferenceDate)/60).rounded(.up))
+        switch focus.phase {
+        case .focus?: return "专注中 · 还剩 \(left) 分钟"
+        case .rest?: return "休息中 · 还剩 \(left) 分钟"
+        case nil: return nil
+        }
+    }
+    @objc private func toggleFocus() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if focus.phase != nil {
+            focus.stop()
+            if occasion != nil { clearTransient() }
+            restorePlayback(now)
+            return
+        }
+        endTrip()
+        if view.player.isDancing { view.player.returnToIdle(at:now) }
+        focus.start(now:Date().timeIntervalSinceReferenceDate,minutes:library.focusMinutes)
+        if view.animated, perch == nil { play(.sit,repeating:true) }
+        if let line = book.pick(scene:"focusStart") { showLine(line,occasion:.chat) }
+    }
+    private func focusChanged(_ event: FocusTimer.Event) {
+        let now = ProcessInfo.processInfo.systemUptime
+        switch event {
+        case .focusEnded:
+            if perch == nil { view.player.returnToIdle(at:now) }
+            if view.animated, perch == nil { play(.clap) }
+            if let line = book.pick(scene:"focusEnd") { showLine(line,occasion:.chat,delay:0.3) }
+        case .restEnded:
+            restorePlayback(now)
+            if let line = book.pick(scene:"restEnd") { showLine(line,occasion:.chat) }
+        }
+    }
+    /// Back to the pinned action of the profile, or to automatic play.
+    private func restorePlayback(_ now: Double) {
+        guard perch == nil else { return }
+        if let key = activeProfile.pinnedAction, let action = PetAction(rawValue:key), view.animated {
+            view.player.returnToIdle(at:now)
+            play(action,repeating:true)
+        } else if view.player.repeating {
+            view.player.returnToIdle(at:now)
+            nextAutoAction = now+15
+        }
+    }
+
+    // MARK: Messages from other sources
+
+    /// A one-off bubble: dropped to-dos, calendar events and `misakapet://say`. It uses the
+    /// speech cloud of companion lines; pending to-dos keep the reminder card and add the text to it.
+    private func announce(_ text: String, action: PetAction?, seconds: Double) {
+        guard shownOnDesktop else { return }
+        if occasion != nil { clearTransient() }
+        speech.cancel { $0 == .hourly }
+        hourlyMessage = text
+        armBubbleTimer(seconds:seconds)
+        words.message = nil
+        if shownTasks.isEmpty {
+            occasion = .notice
+            words.message = ""
+            speech.enqueue(DialogueText.body(text),from:.hourly)
+        }
+        if let action, view.animated, !view.player.repeating, !view.player.isDancing, trip == nil { play(action) }
+        renderBubble()
+    }
+    private func addDroppedTasks(_ text: String) {
+        let marker = try? NSRegularExpression(pattern:"^\\s*(?:[-*•·]|\\d+[.)、])?\\s*(?:\\[[ xX]\\]\\s*)?")
+        let titles = text.split(whereSeparator:\.isNewline).compactMap { raw -> String? in
+            let line = String(raw)
+            let range = NSRange(line.startIndex...,in:line)
+            let stripped = marker?.stringByReplacingMatches(in:line,range:range,withTemplate:"") ?? line
+            let title = stripped.trimmingCharacters(in:.whitespacesAndNewlines)
+            return title.isEmpty ? nil : String(title.prefix(80))
+        }.prefix(10)
+        let added = titles.filter { library.set(PetTask(title:$0,due:nil)) }
+        guard let first = added.first else { return }
+        announce(added.count == 1 ? "记下啦：\(first)" : "记下 \(added.count) 条待办啦！",
+                 action:PetAction(rawValue:"Agreeing"),seconds:6)
+    }
 }
