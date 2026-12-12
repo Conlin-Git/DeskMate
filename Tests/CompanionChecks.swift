@@ -67,6 +67,32 @@ func checkCompanion(_ library: Library, defaults: UserDefaults) throws {
     let saved = try Library(directory:library.directory,defaults:defaults)
     try check(!saved.greetings && !saved.chatter && !saved.clickReplies,"三个设置独立持久化")
     try check(FaceMood(action:.annoyed) == .angry && FaceMood(action:.jump) == .smile,"动作与表情对应")
+    try check(FaceMood(action:PetAction(rawValue:"Bashful")) == .shy &&
+              FaceMood(action:PetAction(rawValue:"Pouting")) == .pout &&
+              FaceMood(action:PetAction(rawValue:"Cheering")) == .delighted,
+              "害羞、嘟嘴与欢呼分别驱动不同的眉眼和口型")
+    var face = FaceMotion()
+    func moment(_ time:Double, _ opening:Double=0, _ blink:Double=0, speaking:Bool=false) -> Expression {
+        face.sample(.smile,action:.jump,clipTime:time,at:time,blink:blink,opening:opening,speaking:speaking)
+    }
+    _ = moment(0)
+    let lead=moment(0.025), peak=moment(0.83)
+    try check(lead.lips.x>6 && lead.lips.x<11 && peak.lips.z>0.65,
+              "开心跳从待机自然过渡到笑容，腾空时张嘴")
+    let consonant=moment(0.84,0,1,speaking:true), vowel=moment(0.85,0.72,speaking:true)
+    try check(abs(consonant.eyes.x+consonant.eyes.y-1)<0.001 &&
+              consonant.lips.z==0 && abs(vowel.lips.z-0.72)<0.001,
+              "说话时保留逐字开合和闭合辅音，眨眼不改变口型")
+    for action in PetAction.allCases {
+        let mood=FaceMood(action:action)
+        for i in 0...60 {
+            let t=Double(i)/30
+            let frame=face.sample(mood,action:action,clipTime:t,at:t,blink:Double(i%7)/6,opening:0,speaking:false)
+            try check(simd_length_squared(frame.eyes).isFinite && simd_length_squared(frame.lips).isFinite &&
+                      (0...1).contains(frame.lips.z) && frame.lips.y>0,
+                      "表情参数在动作与眨眼叠加时始终有效")
+        }
+    }
 }
 
 func checkBubblePlacement() throws {
@@ -266,6 +292,40 @@ func checkMotionCodec(_ c: Character, resources: URL) throws {
     guard let seat = c.seatHeight else { throw PetError("验证失败 · 找不到椅子坐面") }
     let hips = c.sample(.sit,c.duration(.sit)*0.6)[0].position.y
     try check(seat > 0.25 && seat < hips && hips-seat < 0.2,"椅子坐面位于坐姿臀部下方")
+    // Check contacts in character space, independent of desktop yaw and camera.
+    let seated = Character(sharing:c)
+    func joint(_ name:String) throws -> SIMD3<Float> {
+        guard let node = seated.bones.first(where: { $0.name == "mixamorig:"+name }) else {
+            throw PetError("坐姿缺少关节 "+name)
+        }
+        return node.simdConvertPosition(.zero,to:seated.root)
+    }
+    let duration = seated.duration(.sit)
+    for i in 0...24 {
+        seated.apply(seated.sample(.sit,duration*Double(i)/24))
+        let pelvis = try joint("Hips"), neck = try joint("Neck"), head = try joint("Head")
+        let knee = try joint("RightLeg"), raised = try joint("LeftLeg")
+        let foot = try joint("RightFoot"), toe = try joint("RightToeBase")
+        let leftWrist = try joint("LeftHand"), rightWrist = try joint("RightHand")
+        let elbow = try joint("LeftForeArm"), finger = try joint("LeftHandMiddle4")
+        try check(simd_distance(leftWrist,SIMD3(0.0175,0.4641,0.0936))<0.001 &&
+                  simd_distance(rightWrist,SIMD3(-0.06345,0.44365,0.09867))<0.001 &&
+                  abs(leftWrist.y-elbow.y)<0.015 && finger.x < 0 && finger.z < 0.14,
+                  "呼吸时双手留在腰前，前臂平放，手指朝内")
+        try check(abs(foot.y-0.0653)<0.001 && abs(toe.y-0.0027)<0.001,"坐姿支撑脚前后都踩实")
+        try check(abs(knee.y-pelvis.y)<0.025 && (0.11...0.155).contains(raised.y-knee.y),
+                  "支撑腿近水平，交叠腿保持抬膝")
+        try check((0.075...0.09).contains(pelvis.y-seat) && abs(neck.x-pelvis.x)<0.005 &&
+                  (0.02...0.055).contains(pelvis.z-neck.z) && abs(head.z-neck.z)<0.008,
+                  "坐姿骨盆贴近椅面，脊柱轻靠后且颈部直立")
+    }
+    let player = Player(seated)
+    player.play(.sit,at:0)
+    for t in stride(from:0.0,through:player.entryDuration+duration+1.1,by:1.0/60) {
+        player.tick(t)
+        let ankle = try joint("RightFoot")
+        try check(abs(ankle.y-0.0653)<0.002,"落座和起身全程支撑脚不陷入地面")
+    }
     c.chairHidden = true
     try check(c.root.childNode(withName:"chair",recursively:false)?.isHidden == true,"坐窗口时隐藏椅子")
     c.chairHidden = false

@@ -82,7 +82,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             panel.contentView=view;view.autoresizingMask=[.width,.height]
             do {try apply(activeProfile)} catch {
                 let problem=error.localizedDescription
-                try apply(.original);library.error="上次的角色载入失败，已恢复御坂美琴。"+problem
+                try apply(library.profile("original"));library.error="上次的角色载入失败，已恢复御坂美琴。"+problem
             }
             view.onCamera={ [weak self] yaw in
                 guard let self else{return};var p=self.activeProfile;p.yaw=yaw;self.library.save(p)
@@ -211,8 +211,8 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         let petVisible = shownOnDesktop && panel.occlusionState.contains(.visible)
         if petVisible { view.tick(now); updatePointer(now) }
         if wasDancing && !view.player.isDancing {nextAutoAction=now+15}
-        let previewing = settings?.occlusionState.contains(.visible) == true && studio?.tab == 0
-        if previewing { studio?.preview?.tick(now) }
+        let previewing = settings?.occlusionState.contains(.visible) == true && studio?.tab == 0 && studio?.presentedPreview != nil
+        if previewing { studio?.presentedPreview?.tick(now) }
         if bubbleSize != nil {placeBubble()}
         adaptFrameRate(now:now,petVisible:petVisible,previewing:previewing)
         if previous != view.player.action {
@@ -626,7 +626,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             // Keep task buttons outside the pet's interactive window. Compact clouds
             // can sit closer to the face, behind any hand that subsequently moves.
             let obstacles: [CGRect]? = compact && view.imported == nil ? character.silhouette.projected(
-                joints:character.bones+[character.eyes],camera:view.cameraNode,bounds:view.bounds,flipped:view.isFlipped
+                joints:character.skinBones,camera:view.cameraNode,bounds:view.bounds,flipped:view.isFlipped
             ).map { panel.convertToScreen(view.convert($0,to:nil)) } : nil
             func fit(_ size: CGSize) -> BubblePlacement? {
                 BubblePlacement.fit(size:size,pet:petFrame,head:head,screen:screen,obstacles:obstacles)

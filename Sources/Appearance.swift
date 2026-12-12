@@ -23,6 +23,52 @@ func bindEyes(vertices: Data, weights: inout Data, indices: inout Data, head: In
     } } }
 }
 
+/// Extra skin joints are attached below the clip skeleton. The packed animation stride
+/// and the original keyed fringe remain the same for every motion library.
+enum SecondaryBinding {
+    static let guides: [(name:String,parent:String,pivot:SIMD3<Float>)] = [
+        ("HairSide_L","Head",SIMD3(0.059,1.096,-0.022)),
+        ("HairSide_R","Head",SIMD3(-0.059,1.096,-0.022)),
+        ("HairBack","Head",SIMD3(0,1.096,-0.072)),
+        ("ShirtHem","Spine",SIMD3(0,0.799,-0.011))
+    ]
+
+    static func paint(_ mask: Data, vertices: Data, weights: inout Data, indices: inout Data,
+                      first: Int, fringe: Int?) throws {
+        guard mask.count == vertices.count/32 else { throw PetError("内置服饰权重与角色网格不匹配") }
+        mask.withUnsafeBytes { maskRaw in vertices.withUnsafeBytes { raw in
+            weights.withUnsafeMutableBytes { wRaw in indices.withUnsafeMutableBytes { idRaw in
+                let amounts = maskRaw.bindMemory(to:UInt8.self), v = raw.bindMemory(to:Float.self)
+                let w = wRaw.bindMemory(to:Float.self), ids = idRaw.bindMemory(to:UInt16.self)
+                for i in amounts.indices where amounts[i] > 0 {
+                    let x = v[8*i], z = v[8*i+2], isHair = v[8*i+1] > 0.90
+                    let amount = Float(amounts[i])/255
+                    var added: Float = 0
+                    var influences = [(UInt16,Float)]()
+                    for k in 4*i..<4*i+4 where w[k]>0 {
+                        let transfer = Int(ids[k]) == fringe ? 0 : w[k]*amount
+                        influences.append((ids[k],w[k]-transfer))
+                        added += transfer
+                    }
+                    if isHair {
+                        let blend = min(1,max(0,(abs(x)+(z+0.025)*0.85-0.001)/0.040))
+                        influences.append((UInt16(first+(x>0 ? 0 : 1)),added*blend))
+                        influences.append((UInt16(first+2),added*(1-blend)))
+                    } else {
+                        influences.append((UInt16(first+3),added))
+                    }
+                    influences.sort { $0.1 > $1.1 }
+                    let total = influences.prefix(4).reduce(Float(0)) { $0+$1.1 }
+                    for k in 0..<4 {
+                        let entry = k < influences.count ? influences[k] : (0,Float(0))
+                        ids[4*i+k] = entry.0; w[4*i+k] = entry.1/total
+                    }
+                }
+            } }
+        } }
+    }
+}
+
 // Group whole triangles by joint. Under linear skinning, every transformed
 // vertex stays inside the envelope of its contributing bone transforms.
 struct PetSilhouette {
@@ -64,6 +110,16 @@ struct PetSilhouette {
                 JointBox(joint:joint, center:SIMD4((box.low+box.high)*0.5,1), extent:(box.high-box.low)*0.5)
             }
         }
+    }
+
+    mutating func addMesh(_ fit: GarmentFit, inverses: [simd_float4x4]) {
+        var vertices = [Float]()
+        vertices.reserveCapacity(fit.positions.count*8)
+        for p in fit.positions { vertices += [p.x,p.y,p.z,0,0,0,0,0] }
+        let faces = fit.parts.flatMap(\.triangles)
+        addMesh(vertices:vertices.withUnsafeBytes { Data($0) },triangles:faces.withUnsafeBytes { Data($0) },
+                weights:fit.weights.withUnsafeBytes { Data($0) },indices:fit.joints.withUnsafeBytes { Data($0) },
+                inverses:inverses)
     }
 
     func projected(joints: [SCNNode], camera: SCNNode, bounds: CGRect, flipped: Bool) -> [CGRect] {

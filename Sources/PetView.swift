@@ -40,9 +40,11 @@ final class PetView: NSView {
         gaze = .zero
         lastGazeTime=now
         player.character.look(.zero)
+        if imported != nil { springs?.restorePose() }
         imported?.root.removeFromParentNode()
-        imported=model
         undress()
+        imported=model
+        player.wardrobePose=model == nil ? WardrobePose(player.character) : nil
         player.character.root.isHidden=model != nil
         if let model {
             scene?.rootNode.addChildNode(model.root)
@@ -65,9 +67,11 @@ final class PetView: NSView {
     private static let painter=DispatchQueue(label:"misaka.outfit",qos:.userInitiated)
     private let latestPaint=OSAllocatedUnfairLock(initialState:0)
     private func undress() {
-        outfitKey=nil;outfitJob+=1
+        if !garmentNodes.isEmpty && imported == nil { player.character.dress(nil) }
+        outfitKey=nil;dressedKey=nil;outfitJob+=1
         let job=outfitJob;latestPaint.withLock {$0=job}
         accessoryNodes.forEach {$0.removeFromParentNode()};accessoryNodes=[]
+        removeDenim()
         garmentNodes.forEach {$0.removeFromParentNode()};garmentNodes=[]
     }
     /// Bone roles that accessories can follow on the character shown now.
@@ -86,12 +90,51 @@ final class PetView: NSView {
     /// Skinned body parts of the character shown now, unfiltered, all driven by one bone list.
     var bodyParts:[(name:String,node:SCNNode,geometry:SCNGeometry,skin:SCNSkinner)] {
         if let imported {return imported.skinnedParts.compactMap {p in p.node.skinner.map {(p.name,p.node,p.geometry,$0)}}}
-        guard let node=player.character.bodyNode,let skin=node.skinner,let geometry=player.character.bodySource else {return []}
+        guard let node=player.character.bodyNode,let skin=player.character.bodySkin,let geometry=player.character.bodySource else {return []}
         return [("character",node,geometry,skin)]
+    }
+    // Capture the full bind hierarchy once, before jeans detach the skirt joints.
+    private lazy var builtinBody = GarmentBody(key:"builtin",parts:bodyParts.map {($0.geometry,$0.skin)})
+    private var garmentBody:GarmentBody {
+        guard let imported else { return builtinBody }
+        return GarmentBody(key:"\(ObjectIdentifier(imported))",parts:bodyParts.map {($0.geometry,$0.skin)})
     }
     /// The original clothing has skirt bones that a garment can replace.
     var hasSkirt:Bool {bodyParts.first?.skin.bones.contains {GarmentFitter.isSkirtBone($0.name)} ?? false}
     private var garmentNodes:[SCNNode]=[]
+    private var denimPose: DenimPose?
+    private weak var seatedDenim: SCNMorpher?
+    private weak var seatedRib: SCNMorpher?
+    private weak var denimMaterial: SCNMaterial?
+    private func removeDenim() {
+        if let seatedRib, player.character.bodyNode?.morpher === seatedRib {
+            player.character.bodyNode?.morpher=nil
+        }
+        seatedRib=nil
+        denimPose?.draw.removeFromParentNode()
+        denimPose=nil
+        seatedDenim=nil
+        denimMaterial=nil
+    }
+    private func fitDenim() {
+        guard let seatedDenim, let seatIndex = player.seatIndex else { return }
+        // The seat track also blends on interruption and when the chair is
+        // hidden for window perching. Use only the final part of the bend.
+        let t = CGFloat(min(1,max(0,(player.pose[seatIndex].scale.x-0.5)*2)))
+        let weight = t*t*(3-2*t)
+        denimPose?.update(seat:Float(weight),action:player.action,time:player.clipTime)
+        let lift=CGFloat(denimPose?.hemLift ?? 0)*(1-weight)
+        guard seatedDenim.weight(forTargetAt:0) != weight ||
+              (seatedRib?.weight(forTargetAt:0) ?? lift) != lift else { return }
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
+        seatedDenim.setWeight(weight,forTargetAt:0)
+        seatedRib?.setWeight(lift,forTargetAt:0)
+        seatedRib?.setWeight(weight,forTargetAt:1)
+        denimMaterial?.setValue(Float(weight),forKey:"seatFold")
+        SCNTransaction.commit()
+    }
+
     /// How each worn garment was fitted, by item id.
     private(set) var garmentStatus:[String:String]=[:]
     var onDressed:(()->Void)?
@@ -129,36 +172,69 @@ final class PetView: NSView {
         let key=target+"#"+layerKey+"#"+garmentKey
         needsDisplay=true
         guard key != outfitKey else {return}
-        outfitKey=key;outfitJob+=1
+        outfitKey=key;dressedKey=nil;outfitJob+=1
         let job=outfitJob,model=imported,latest=latestPaint
         latest.withLock {$0=job}
         let work=surfaces.compactMap {s in groups[s.part].map {(s.part,s.texture,$0)}}
-        let bodies=bodyParts
-        let body=GarmentBody(key:target,parts:bodies.map {($0.geometry,$0.skin)})
+        let body=garmentBody
         let garments=worn.garments
         Self.painter.async { [weak self] in
             guard self != nil,latest.withLock({$0})==job else {return}
             var painted:[String:OutfitTexture]=[:]
             for (part,url,layers) in work {painted[part]=OutfitPainter.paint(base:url,layers:layers)}
-            let dressed=garments.compactMap {GarmentLibrary.shared.dressed($0,on:body)}
+            let dressed=BuiltinClothing.layer(garments.compactMap {GarmentLibrary.shared.dressed($0,on:body)})
+            var hidden=[Int:IndexSet]()
+            for garment in dressed { for (part,set) in garment.fit.hidden {hidden[part,default:[]].formUnion(set)} }
+            let lining=dressed.contains {$0.fit.hidesLining}
+            let jeans = dressed.contains { $0.item == BuiltinClothing.jeans }
+            let uniformTop = !garments.contains { item in
+                item.spec.slot == .top && dressed.contains { $0.item == item.id }
+            }
+            let separated = jeans ? BuiltinClothing.separateBody(body,hidden:hidden[0] ?? [],uniformTop:uniformTop) : nil
+            var silhouette: PetSilhouette?
+            if let separated {
+                let inverses = body.bindWorld.map(\.inverse)
+                var bounds = PetSilhouette()
+                bounds.addMesh(separated,inverses:inverses)
+                for garment in dressed { bounds.addMesh(garment.fit,inverses:inverses) }
+                silhouette = bounds
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self,self.outfitJob==job,self.imported===model else {return}
-                var hidden=[Int:IndexSet]()
-                for garment in dressed { for (part,set) in garment.fit.hidden {hidden[part,default:[]].formUnion(set)} }
-                let lining=dressed.contains {$0.fit.hidesLining}
+                self.removeDenim()
                 if let model {
                     let names=model.skinnedParts.map(\.name)
                     model.dress(painted,hidden:Dictionary(uniqueKeysWithValues:hidden.compactMap {k,v in names.indices.contains(k) ? (names[k],v):nil}))
+                    // Reset the old chains before reading rest rotations from a moving character.
+                    self.springs?.restorePose()
+                    self.buildSprings(garments:dressed.map(\.fit))
                 } else {
-                    self.player.character.dress(painted["character"],hidden:hidden[0] ?? [],hidesLining:lining)
+                    self.player.character.dress(painted["character"],hidden:hidden[0] ?? [],hidesLining:lining,
+                                                separated:separated,silhouette:silhouette)
+                    if let separated, uniformTop, let node=self.player.character.bodyNode {
+                        self.seatedRib=BuiltinClothing.seatedRib(separated,on:node)
+                    }
+                    self.player.wardrobePose=WardrobePose(self.player.character,denim:jeans,
+                        tee:dressed.contains { $0.item == BuiltinClothing.tee })
+                    let includeSkirt = !jeans
+                    if self.skirtActive != includeSkirt { self.buildSprings(includeSkirt:includeSkirt) }
                 }
                 self.dressedKey=key
                 self.garmentStatus=Dictionary(dressed.map {($0.item,$0.fit.status)},uniquingKeysWith:{a,_ in a})
                 self.garmentNodes.forEach {$0.removeFromParentNode()};self.garmentNodes=[]
                 if let first=self.bodyParts.first,let parent=first.node.parent {
                     for garment in dressed {
-                        let node=garment.fit.makeNode(bones:first.skin.bones,inverses:first.skin.boneInverseBindTransforms ?? []) {part in
+                        let node=garment.fit.makeNode(bones:first.skin.bones,inverses:first.skin.boneInverseBindTransforms ?? [],compact:jeans) {part in
                             garment.materials[ObjectIdentifier(part.material)] ?? part.material
+                        }
+                        if garment.item == BuiltinClothing.jeans {
+                            self.seatedDenim = BuiltinClothing.seatCorrection(for:node,coveredWaist:uniformTop)
+                            self.denimMaterial = node.geometry?.materials.first { $0.name == "denim" && $0.shaderModifiers != nil }
+                            if let drape=DenimPose(node,fit:garment.fit,character:self.player.character) {
+                                self.denimPose=drape
+                                parent.addChildNode(drape.draw)
+                            }
+                            self.fitDenim()
                         }
                         parent.addChildNode(node);self.garmentNodes.append(node)
                     }
@@ -183,6 +259,7 @@ final class PetView: NSView {
             player.character.root.simdOrientation = simd_quatf(angle:shownHeading,axis:SIMD3(0,1,0))
         }
         player.tick(time)
+        fitDenim()
         hitCache = nil
         if !preview {followMouse(time:time)}
         if imported == nil {
@@ -192,8 +269,9 @@ final class PetView: NSView {
                abs(clipTime-Double(release)/30+0.09) < 0.27 {
                 mood = .angry
             }
-            player.character.face?.apply(mood,
-                                         blink:blink.amount(at:time), opening:mouthOpening)
+            player.character.face?.animate(mood,action:player.action,clipTime:player.clipTime,at:time,
+                                           blink:blink.amount(at:time),opening:mouthOpening,
+                                           speaking:conversationMood != nil)
         }
         if imported == nil, player.action == .coinFlick, let time = player.clipTime {
             if flickEffect == nil { flickEffect=FlickEffect(character:player.character) }
@@ -205,18 +283,21 @@ final class PetView: NSView {
     }
     /// Secondary motion of the character shown now.
     private(set) var springs:SpringRig?
-    private func buildSprings() {
-        let parts=bodyParts
-        guard let skin=parts.first?.skin,
-              let surfaces=GarmentLibrary.shared.bodySurfaces(GarmentBody(key:imported.map {"\(ObjectIdentifier($0))"} ?? "builtin",
-                                                                          parts:parts.map {($0.geometry,$0.skin)})) else {springs=nil;return}
+    private var skirtActive = true
+    private func buildSprings(includeSkirt:Bool = true, garments:[GarmentFit] = []) {
+        skirtActive = includeSkirt
+        let body=garmentBody
+        guard let skin=body.parts.first?.skin,
+              let surfaces=GarmentLibrary.shared.bodySurfaces(body) else {springs=nil;return}
         let inverses=(skin.boneInverseBindTransforms ?? []).map {simd_float4x4($0.scnMatrix4Value)}
         if imported != nil {
             // Bones outside the mapped body keep the rotation they were imported with.
             let rest=skin.bones.map(\.simdOrientation)
-            springs=SpringRig(bones:skin.bones,inverseBinds:inverses,surfaces:surfaces) {i in rest.indices.contains(i) ? rest[i]:nil}
+            springs=SpringRig(bones:skin.bones,inverseBinds:inverses,surfaces:surfaces,garments:garments) {i in rest.indices.contains(i) ? rest[i]:nil}
         } else {
-            springs=SpringRig(bones:skin.bones,inverseBinds:inverses,surfaces:surfaces) {[weak self] i in
+            let secondaryStart = player.character.bones.count+1
+            springs=SpringRig(bones:skin.bones,inverseBinds:inverses,surfaces:surfaces,includeSkirt:includeSkirt) {[weak self] i in
+                if i >= secondaryStart { return simd_quatf(real:1,imag:.zero) }
                 guard let pose=self?.player.pose,pose.indices.contains(i) else {return nil}
                 return pose[i].rotation
             }
@@ -265,6 +346,7 @@ final class PetView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     init(character:Character) {
         player=Player(character)
+        player.wardrobePose=WardrobePose(character)
         drawer=SceneDrawer()
         super.init(frame:.zero)
         let world=SCNScene();scene=world
@@ -399,7 +481,7 @@ final class PetView: NSView {
         let time = ProcessInfo.processInfo.systemUptime
         if hitCache == nil {
             let character = player.character
-            let rects = character.silhouette.projected(joints:character.bones+[character.eyes],camera:cameraNode,
+            let rects = character.silhouette.projected(joints:character.skinBones,camera:cameraNode,
                                                        bounds:bounds,flipped:isFlipped)
             hitCache = (time,rects.map { $0.insetBy(dx:-4,dy:-4) })
         }

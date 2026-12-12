@@ -16,6 +16,10 @@ final class ImportedModel {
     let height:Float
     var mapping:[String:Int]=[:]
     private var pairs:[(source:Int,target:Int,offset:simd_quatf)]=[]
+    // FBX does not store Blender's half-rotation constraints. Only recognise
+    // helpers sharing the driven bone's parent, pivot and rest orientation.
+    private var hinges:[(source:Int,target:Int,rest:simd_quatf)]=[]
+    static let hingeRoles = ["Left","Right"].flatMap { side in ["UpLeg","Leg","ForeArm"].map { side+$0 } }
     private var hip:(source:Int,target:Int,start:SIMD3<Float>,reference:Float,ratio:Float)?
     /// Every part with its untouched geometry and material; textured ones can be painted.
     struct Part { let name:String, node:SCNNode, geometry:SCNGeometry, material:SCNMaterial, texture:URL? }
@@ -91,7 +95,7 @@ final class ImportedModel {
         return aliases[n] ?? n
     }
     func bind(to source:Character, overrides:[String:Int]) {
-        mapping.removeAll();pairs.removeAll();hip=nil
+        mapping.removeAll();pairs.removeAll();hinges.removeAll();hip=nil
         for (i,b) in info.nodes.enumerated(){nodes[i].simdTransform=matrix(b.local)}
         var names:[String:Int]=[:]
         for i in joints {names[Self.canonical(info.nodes[i].name)]=i}
@@ -123,6 +127,13 @@ final class ImportedModel {
             n.childNodes.forEach(visit)
         }
         visit(skeleton)
+        for role in Self.hingeRoles {
+            guard let base = mapping[role], let helper = names[Self.canonical("Volume_"+role)],
+                  nodes[base].parent === nodes[helper].parent,
+                  simd_distance(nodes[base].simdPosition,nodes[helper].simdPosition) < 0.001,
+                  abs(simd_dot(nodes[base].simdOrientation.vector,nodes[helper].simdOrientation.vector)) > 0.999 else { continue }
+            hinges.append((base,helper,nodes[helper].simdOrientation))
+        }
         if let i=sourceIndex["mixamorig:Hips"],let j=mapping["Hips"] {
             let p=nodes[j].simdWorldPosition
             let ref=binds[i].columns.3.y
@@ -133,6 +144,9 @@ final class ImportedModel {
         guard canAnimate else{return}
         if let h=hip {var p=h.start;p.y+=(source.bones[h.source].simdWorldPosition.y-h.reference)*h.ratio;nodes[h.target].simdWorldPosition=p}
         for pair in pairs {nodes[pair.target].simdWorldOrientation=source.bones[pair.source].simdWorldOrientation*pair.offset}
+        for hinge in hinges {
+            nodes[hinge.target].simdOrientation = simd_slerp(hinge.rest,nodes[hinge.source].simdOrientation,0.5)
+        }
     }
 }
 private extension Swift.Character { var isLetterOrNumber:Bool {isLetter || isNumber} }

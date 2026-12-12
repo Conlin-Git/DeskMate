@@ -43,6 +43,9 @@ struct WardrobeStudio:View {
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel("服装操作").help("导出 UV 模板或打开服饰文件夹")
             }
+            if studio.draft.id == "original" {
+                Button("穿上短 T、牛仔裤和玛丽珍鞋") { studio.wearDenimSet() }
+            }
             List {
                 ForEach(WardrobeSlot.garments) {slot in
                     Section(slot.title) {
@@ -96,11 +99,11 @@ struct WardrobeStudio:View {
             Image(systemName:selected ? "largecircle.fill.circle":"circle").foregroundStyle(selected ? Color.accentColor:.secondary)
             label(title,detail:detail)
             Spacer()
-            if let item {editButton(item)}
+            if let item, !item.isBuiltin {editButton(item)}
         }
         .contentShape(Rectangle()).onTapGesture(perform:action)
         .accessibilityElement(children:.combine).accessibilityAddTraits(selected ? [.isButton,.isSelected]:.isButton)
-        .contextMenu {if let item {menu(item)}}
+        .contextMenu {if let item, !item.isBuiltin {menu(item)}}
     }
     @ViewBuilder private func menu(_ item:WardrobeItem)->some View {
         Button("调整…"){editing=item.id}

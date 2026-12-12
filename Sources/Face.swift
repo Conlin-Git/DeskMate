@@ -1,13 +1,26 @@
 import SceneKit
 
 enum FaceMood: String, CaseIterable {
-    case neutral, smile, angry
+    case neutral, smile, angry, shy, pout, confident, focused, delighted
 
     init(action: PetAction?) {
-        switch action?.rawValue {
+        guard let action else { self = .neutral; return }
+        switch action.rawValue {
         case "Annoyed", "VendingKick": self = .angry
-        case "CrossPeace", "Jump", "Clap", "Cheering", "Standing_Clap", "Waving": self = .smile
-        default: self = .neutral
+        case "CrossPeace", "Jump", "Clap", "Standing_Clap", "Waving", "Standing_Thumbs_Up", "Agreeing": self = .smile
+        case "Cheering", "Silly_Dancing", "Silly_Dancing_2", "Chicken_Dance", "Ymca_Dance": self = .delighted
+        case "Bashful", "HairBrush": self = .shy
+        case "Pouting": self = .pout
+        case "Being_Cocky", "Cocky_Head_Turn", "Catwalk_Idle", "Catwalk_Walk", "CoinToss": self = .confident
+        case "Pointing_Forward", "Crouch_Idle_02_Looking_Around", "Throwing_Dice": self = .focused
+        default:
+            if action.rawValue.hasPrefix("Thriller_") { self = .focused; return }
+            switch action.category.id {
+            case "sport", "breaking": self = .focused
+            case "hiphop", "pose": self = .confident
+            case "jazz", "latin", "fun", "otherDance": self = .smile
+            default: self = .neutral
+            }
         }
     }
 }
@@ -21,116 +34,170 @@ struct Blink {
         }
         let t = now - next
         if t < 0 { return 0 }
-        if t < 0.09 { return t / 0.09 }
-        if t < 0.13 { return 1 }
-        if t < 0.26 { return 1 - (t - 0.13) / 0.13 }
+        if t < 0.09 { return simd_smoothstep(0,0.09,t) }
+        if t < 0.125 { return 1 }
+        if t < 0.27 { return 1-simd_smoothstep(0.125,0.27,t) }
         self.next = now + Double.random(in: 2.6...5.5)
         return 0
     }
 }
 
-// The built-in model has painted eyes and lips. Each translucent decal follows
-// the fitted facial surface, so hair and the silhouette still occlude the ink.
-final class PaintedFace {
-    private final class Layer {
-        let node: SCNNode
-        /// One material per mood and step, built once: swapping a material keeps its texture, while
-        /// setting new contents makes SceneKit convert the image again.
-        let materials: [FaceMood: [SCNMaterial?]]
-        private var previousMood: FaceMood?
-        private var previousStep = -1
+// Two channels for each pair of lids and brows. A smile raises the lower
+// lids while concentration mostly lowers the upper ones.
+struct Expression {
+    var eyes: SIMD4<Float>    // upper lid, lower lid, inner brow drop, cheek warmth
+    var lips: SIMD4<Float>    // curve, half-width, opening, asymmetry
+    init(_ mood:FaceMood) {
+        switch mood {
+        case .neutral:   eyes = .zero; lips = SIMD4(6,37,0,0)
+        case .smile:     eyes = SIMD4(0.09,0.16,-0.12,0.40); lips = SIMD4(11,41,0,0)
+        case .delighted: eyes = SIMD4(0.18,0.30,-0.20,0.62); lips = SIMD4(13,41,0.68,0)
+        case .angry:     eyes = SIMD4(0.19,0.04,1,0.20); lips = SIMD4(-6,27,0,0)
+        case .focused:   eyes = SIMD4(0.11,0.01,0.46,0); lips = SIMD4(-1,28,0,0)
+        case .confident: eyes = SIMD4(0.14,0.04,0.22,0.10); lips = SIMD4(8,35,0,4)
+        case .shy:       eyes = SIMD4(0.32,0.07,-0.49,0.94); lips = SIMD4(5,24,0,1)
+        case .pout:      eyes = SIMD4(0.18,0.10,0.59,0.64); lips = SIMD4(-4,16,0,0)
+        }
+    }
+}
 
-        static func materials(_ images: [FaceMood: [NSImage?]]) -> [FaceMood: [SCNMaterial?]] {
-            images.mapValues { steps in
-                steps.map { image in
-                    image.map { image in
-                        let mat = SCNMaterial()
-                        mat.lightingModel = .blinn
-                        mat.specular.contents = NSColor(calibratedWhite: 0.055, alpha: 1)
-                        mat.isDoubleSided = true
-                        mat.writesToDepthBuffer = false
-                        mat.diffuse.mipFilter = .linear
-                        mat.diffuse.contents = image
-                        return mat
-                    }
+struct FaceMotion {
+    private var previous: Double?
+    private var current: Expression
+    init(initial: FaceMood = .neutral) { current=Expression(initial) }
+    mutating func sample(_ mood: FaceMood, action: PetAction?, clipTime: Double?, at time: Double,
+                         blink: Double, opening: Double, speaking: Bool) -> Expression {
+        var target = Expression(mood)
+        if !speaking, let t=clipTime, let action {
+            let rate: Double
+            switch action.category.id {
+            case "latin": rate=1.93
+            case "jazz": rate=1.77
+            case "sport": rate=1.38
+            default: rate=1.60
+            }
+            let beat = Float(0.5-0.5*cos(t*2*Double.pi*rate))
+            switch action.rawValue {
+            case "Jump", "Cheering":
+                // Peak lift is at frame 25. Start the smile before it so the
+                // eased response coincides with the highest part of the jump.
+                target.lips.z = action == .jump ? Float(0.84*exp(-pow((t-0.77)/0.24,2))) : 0.52+0.3*beat
+                target.eyes.y += 0.17*target.lips.z
+            case "Air_Squat":
+                target.lips.z=Float(0.25*exp(-pow((t-0.97)/0.29,2)))
+                target.eyes.z+=0.42*target.lips.z
+            case "Run":
+                target.lips.z=0.10+0.13*beat
+            case "Waving", "Clap", "Standing_Clap", "Standing_Thumbs_Up":
+                target.lips.z = 0.13+0.19*beat
+                target.eyes.y += 0.06*beat
+            case "Bashful", "HairBrush":
+                target.eyes.x += Float(0.55*exp(-pow((t-0.70)/0.24,2)))
+            case "Annoyed", "VendingKick":
+                target.eyes.z *= 0.84+0.16*beat
+                target.lips.z = 0.16*beat
+            default:
+                if action.isDance {
+                    target.lips.x += 1.4*beat
+                    target.eyes.y += 0.06*beat
                 }
             }
         }
-        init(geometry: SCNGeometry, materials: [FaceMood: [SCNMaterial?]]) {
-            self.materials = materials
+        let elapsed = time-(previous ?? time)
+        previous = time
+        let f:Float = elapsed < 0 || elapsed > 0.5 ? 1 : Float(1-exp(-elapsed*14))
+        current.eyes += (target.eyes-current.eyes)*f
+        current.lips += (target.lips-current.lips)*f
+        var pose=current
+        let shut=Float(min(1,max(0,blink)))
+        pose.eyes.x += (0.62-pose.eyes.x)*shut
+        pose.eyes.y += (0.38-pose.eyes.y)*shut
+        // Speech timing is already eased by TextScore, including closed consonants.
+        if speaking || opening>0 { pose.lips.z=Float(min(1,max(0,opening))) }
+        return pose
+    }
+}
+
+final class PaintedFace {
+    private final class Layer {
+        let node: SCNNode
+        private let material: SCNMaterial
+        private var previous: SIMD4<Float>?
+        init(geometry: SCNGeometry, material: SCNMaterial) {
+            self.material=material
             let copy = geometry.copy() as! SCNGeometry
-            copy.materials = [materials[.neutral]?.compactMap { $0 }.first ?? SCNMaterial()]
+            copy.materials = [material]
             node = SCNNode(geometry: copy)
             node.renderingOrder = 1
             node.isHidden = true
+        }
+        convenience init(sharing original: Layer) {
+            // Uniforms belong to each independent preview, desktop or thumbnail.
+            self.init(geometry:original.node.geometry!,material:original.material.copy() as! SCNMaterial)
         }
         func bind(bones: [SCNNode], inverses: [NSValue], weights: SCNGeometrySource, indices: SCNGeometrySource) {
             node.skinner = SCNSkinner(baseGeometry:node.geometry, bones:bones, boneInverseBindTransforms:inverses,
                                       boneWeights:weights, boneIndices:indices)
         }
-        func set(_ mood: FaceMood, amount: Double) {
-            let step = Int((min(1, max(0, amount))*4).rounded())
-            guard step != previousStep || mood != previousMood else { return }
-            previousMood = mood
-            previousStep = step
-            guard let material = materials[mood]?[step] else { node.isHidden = true; return }
-            if node.geometry?.firstMaterial !== material { node.geometry?.firstMaterial = material }
-            node.isHidden = false
+        func set(_ values: SIMD4<Float>, hidden: Bool) {
+            node.isHidden=hidden
+            guard !hidden, previous != values else { return }
+            previous=values
+            material.setValue(NSValue(scnVector4:SCNVector4(values)),forKey:"expressionPose")
         }
     }
+    private var motion=FaceMotion()
     private let eyes: Layer, mouth: Layer
     let root = SCNNode()
 
-    init(raw: Data, shaped: Data, triangles: Data, weights: Data, boneIDs: Data, bones: [SCNNode], inverses: [NSValue], resources: URL) throws {
+    init(raw: Data, shaped: Data, triangles _: Data, weights _: Data, boneIDs _: Data, bones: [SCNNode], inverses: [NSValue], resources _: URL) throws {
         let vertices = raw.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
         let figure = shaped.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-        let indices = triangles.withUnsafeBytes { Array($0.bindMemory(to: UInt32.self)) }
-        let sourceWeights = weights.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-        let sourceIDs = boneIDs.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }
-        func layer(_ name: String, _ rect: CGRect) throws -> Layer {
+        guard let head=bones.firstIndex(where:{$0.name?.hasSuffix(":Head")==true}) else { throw PetError("表情缺少头部骨骼") }
+        // Recover the head's uniform scale and vertical lift in the fitted rig.
+        // A smooth surface over the baked eyelashes avoids jagged gaps along
+        // the old ink when a lid moves or the eye follows the pointer.
+        var extent: Float = 0, scale: Float = 1, lift: Float = 0
+        for i in stride(from:0,to:vertices.count,by:8) where vertices[i+1]>1 && abs(vertices[i])>extent {
+            extent=abs(vertices[i])
+            scale=figure[i]/vertices[i]
+            lift=figure[i+1]-scale*vertices[i+1]
+        }
+        func layer(_ name:String, _ rect:CGRect) -> Layer {
             var points = [SCNVector3](), normals = [SCNVector3](), uv = [CGPoint]()
-            var local = [Int: Int32](), faces = [Int32]()
-            var skinWeights = [Float](), skinIDs = [UInt16]()
-            func projected(_ i: Int) -> CGPoint {
-                CGPoint(x: Double(vertices[i*8] + 0.1)*2400, y: Double(1.17-vertices[i*8+1])*2400)
-            }
-            let padded = rect.insetBy(dx: -15, dy: -15)
-            for t in stride(from: 0, to: indices.count, by: 3) {
-                let a = Int(indices[t]), b = Int(indices[t+1]), c = Int(indices[t+2])
-                guard vertices[a*8+2] > 0.012, padded.contains(projected(a)) ||
-                        padded.contains(projected(b)) || padded.contains(projected(c)) else { continue }
-                for i in [a,b,c] {
-                    if let n = local[i] { faces.append(n); continue }
-                    let n = Int32(points.count)
-                    local[i] = n
-                    faces.append(n)
-                    let k = i*8, p = projected(i)
-                    let normal = SIMD3(figure[k+3],figure[k+4],figure[k+5])
-                    let position = SIMD3(figure[k],figure[k+1],figure[k+2]) + normal * 0.00008 + SIMD3(0,0,0.0003)
-                    skinWeights.append(contentsOf:sourceWeights[i*4..<i*4+4])
-                    skinIDs.append(contentsOf:sourceIDs[i*4..<i*4+4])
+            var faces=[Int32](), skinWeights=[Float](), skinIDs=[UInt16]()
+            let nx=36, ny=18
+            for j in 0...ny {
+                for i in 0...nx {
+                    let u=Float(i)/Float(nx), v=Float(j)/Float(ny)
+                    let x=Float(rect.minX)+Float(rect.width)*u-240
+                    let y=Float(rect.minY)+Float(rect.height)*v
+                    // Extra clearance at the raised outer lash line.
+                    let corner = max(0,abs(x)-95)*0.17*max(0,1-abs(y-287)/35)
+                    let z = name=="eye" ? 60.5-0.00143*x*x-0.105*(y-225)+corner : 53.55-0.00344*x*x-0.206*(y-404)
+                    let position = SIMD3(x/2400,1.17-y/2400,z/1000)*scale+SIMD3(0,lift,0)
                     points.append(SCNVector3(position))
-                    // Use the broader facial curvature for the paint. The neutral
-                    // mesh has raised eyelashes and a creased, closed mouth.
-                    let smooth = simd_normalize(SIMD3(figure[k]*8, name == "eye" ? -0.10 : -0.28, 1))
-                    normals.append(SCNVector3(smooth))
-                    uv.append(CGPoint(x: (p.x-rect.minX)/rect.width, y: (p.y-rect.minY)/rect.height))
+                    let normal = simd_normalize(SIMD3(position.x*3,name=="eye" ? -0.06 : -0.18,1))
+                    normals.append(SCNVector3(normal))
+                    uv.append(CGPoint(x:CGFloat(u),y:CGFloat(v)))
+                    skinIDs += [UInt16(head),0,0,0]
+                    skinWeights += [1,0,0,0]
+                    if i>0 && j>0 {
+                        let k=Int32(points.count-1), t=k-Int32(nx+1)
+                        faces += [t-1,k-1,k,t-1,k,t]
+                    }
                 }
             }
             let geo = SCNGeometry(sources: [.init(vertices:points), .init(normals:normals), .init(textureCoordinates:uv)],
                                   elements: [.init(indices:faces,primitiveType:.triangles)])
-            var images = [FaceMood: [NSImage?]]()
-            for mood in FaceMood.allCases {
-                images[mood] = try (0...4).map { step in
-                    if mood == .neutral && step == 0 { return nil }
-                    let file = "\(mood.rawValue)-\(name)-\(step).png"
-                    guard let image = NSImage(contentsOf: resources.appendingPathComponent("Face/"+file)) else {
-                        throw PetError("缺少表情贴图 "+file)
-                    }
-                    return image
-                }
-            }
-            let layer = Layer(geometry:geo, materials:Layer.materials(images))
+            let material = SCNMaterial()
+            material.lightingModel = .blinn
+            material.isDoubleSided = false
+            material.writesToDepthBuffer = false
+            material.diffuse.contents = NSColor.white
+            material.shaderModifiers = [.surface:name == "eye" ? Self.lids : Self.lips]
+            material.setValue(NSValue(scnVector4:SCNVector4Zero),forKey:"expressionPose")
+            let layer=Layer(geometry:geo,material:material)
             let weights = SCNGeometrySource(data:skinWeights.withUnsafeBytes { Data($0) }, semantic:.boneWeights,
                 vectorCount:points.count, usesFloatComponents:true, componentsPerVector:4, bytesPerComponent:4, dataOffset:0, dataStride:16)
             let ids = SCNGeometrySource(data:skinIDs.withUnsafeBytes { Data($0) }, semantic:.boneIndices,
@@ -138,22 +205,116 @@ final class PaintedFace {
             layer.bind(bones:bones, inverses:inverses, weights:weights, indices:ids)
             return layer
         }
-        eyes = try layer("eye", CGRect(x:100,y:222,width:274,height:132))
-        mouth = try layer("mouth", CGRect(x:181,y:382,width:119,height:52))
+        eyes = layer("eye", CGRect(x:100,y:222,width:274,height:132))
+        mouth = layer("mouth", CGRect(x:181,y:382,width:119,height:52))
         root.addChildNode(eyes.node)
         root.addChildNode(mouth.node)
     }
     init(sharing face: PaintedFace, bones: [SCNNode]) {
-        eyes = Layer(geometry:face.eyes.node.geometry!, materials:face.eyes.materials)
-        mouth = Layer(geometry:face.mouth.node.geometry!, materials:face.mouth.materials)
+        eyes = Layer(sharing:face.eyes)
+        mouth = Layer(sharing:face.mouth)
         for (copy,original) in [(eyes,face.eyes),(mouth,face.mouth)] {
             let skin = original.node.skinner!
             copy.bind(bones:bones,inverses:skin.boneInverseBindTransforms!,weights:skin.boneWeights,indices:skin.boneIndices)
             root.addChildNode(copy.node)
         }
     }
-    func apply(_ mood: FaceMood, blink: Double, opening: Double) {
-        eyes.set(mood,amount:blink)
-        mouth.set(mood,amount:opening)
+    func animate(_ mood: FaceMood, action: PetAction?, clipTime: Double?, at time: Double,
+                 blink: Double, opening: Double, speaking: Bool) {
+        set(motion.sample(mood,action:action,clipTime:clipTime,at:time,blink:blink,opening:opening,speaking:speaking))
     }
+    func apply(_ mood: FaceMood, blink: Double, opening: Double) {
+        var still = FaceMotion(initial:mood)
+        set(still.sample(mood,action:nil,clipTime:nil,at:1,blink:blink,opening:opening,speaking:false))
+    }
+    private func set(_ pose:Expression) {
+        eyes.set(pose.eyes,hidden:simd_length_squared(pose.eyes)<0.000001)
+        mouth.set(pose.lips,hidden:simd_length_squared(pose.lips-Expression(.neutral).lips)<0.0001)
+    }
+
+    // Coordinates are pixels in the original frontal bind projection.
+    // Fade ink towards profile views where the actual face silhouette takes over.
+    // The iris never scales: move both lid margins over the original artwork.
+    private static let lids = """
+        #pragma arguments
+        float4 expressionPose;
+        #pragma transparent
+        #pragma body
+        float2 p = _surface.diffuseTexcoord * float2(274,132) + float2(100,222);
+        float u = (abs(p.x-240.0)-78.0)/37.5;
+        float d = abs(u);
+        float y = p.y;
+        float upper=expressionPose.x, lower=expressionPose.y;
+        float brow=expressionPose.z, blush=expressionPose.w;
+        float arch = sqrt(max(0.0,1.0-u*u));
+        float close = clamp(upper+lower,0.0,1.0);
+        float center = 307.0-5.0*u;
+        float seam = 306.0+11.0*u*u-2.0*u;
+        float top = center-31.0*arch+upper*54.0-8.0*brow*(u-0.3);
+        float bottom = center+31.0*arch-lower*54.0;
+        float shut = smoothstep(0.50,1.0,close);
+        top=mix(top,seam,shut);
+        bottom=mix(bottom,seam,shut);
+        float side=1.0-smoothstep(1.10,1.34,d);
+        float mask = smoothstep(254.0,268.0,y)*(1.0-smoothstep(335.0,352.0,y))*side;
+        float coverage = 1.0-smoothstep(top-0.5,top+0.5,y)*(1.0-smoothstep(bottom-0.5,bottom+0.5,y));
+        float3 skin = mix(float3(0.83,0.46,0.34),float3(0.88,0.51,0.39),smoothstep(270.0,345.0,y));
+        float thick = mix(4.15,2.1,shut)*(1.0+0.32*u);
+        float lash = 1.0-smoothstep(thick-0.5,thick+0.65,abs(y-top));
+        lash *= 1.0-smoothstep(0.82,1.065,d);
+        float tail = smoothstep(0.75,0.92,u)*(1.0-smoothstep(0.92,1.12,u));
+        float wing = tail*(1.0-smoothstep(1.5,3.2,abs(y-285.0+42.0*(u-0.94)-upper*44.0)))*(1.0-shut);
+        lash=max(lash,wing);
+        float rim = (1.0-smoothstep(0.25,1.1,abs(y-bottom)))*(1.0-shut)*(1.0-smoothstep(0.50,0.91,d));
+        lash = max(lash,0.42*rim);
+        float3 col=mix(skin,float3(0.027,0.009,0.006),lash);
+        float opacity = max(coverage*mask,lash);
+        float crease=(1.0-smoothstep(0.1,1.45,abs(y-top+10.0)))*(1.0-smoothstep(0.33,0.74,d))*(1.0-shut);
+        col*=1.0-0.15*crease;
+        float cheek = (1.0-smoothstep(0.08,1.0,length(float2((u-0.16)*1.15,(y-341.0)/15.0))))*blush;
+        col = mix(col,float3(0.95,0.27,0.25),cheek*0.79);
+        opacity=max(opacity,cheek*0.5);
+        float b = (u+1.09)/2.015;
+        float arc = 264.0-25.0*b-8.0*sin(3.14159*b)+brow*(16.0-19.0*b);
+        float width = 2.55*sqrt(max(0.0,sin(3.14159*clamp(b,0.0,1.0))));
+        float line = (1.0-smoothstep(width-0.55,width+0.55,abs(y-arc)))*smoothstep(0.0,0.05,b)*(1.0-smoothstep(0.94,1.0,b));
+        float band = smoothstep(222.0,231.0,y)*(1.0-smoothstep(260.0,274.0,y))*side;
+        opacity=max(opacity,max(line,band));
+        col=mix(col,float3(0.064,0.018,0.011),line);
+        float boundary=length(float2(u*0.72,(y-296.0)/83.0));
+        opacity*=1.0-smoothstep(0.88,1.10,boundary);
+        float gleam=1.0-smoothstep(2.2,3.65,length(float2(p.x-(p.x<240.0 ? 161.0:305.0),y-300.0)));
+        gleam*=smoothstep(top+3.0,top+6.0,y)*(1.0-smoothstep(bottom-5.0,bottom-3.0,y));
+        col=mix(col,float3(1.0,0.96,0.91),gleam);
+        opacity=max(opacity,gleam*0.96);
+        opacity*=smoothstep(0.0,0.085,close+abs(brow)*0.3+blush*0.1);
+        opacity*=smoothstep(0.58,0.72,dot(_surface.normal,_surface.view));
+        _surface.diffuse = float4(col*opacity,opacity);
+        """
+    private static let lips = """
+        #pragma arguments
+        float4 expressionPose;
+        #pragma transparent
+        #pragma body
+        float2 p = _surface.diffuseTexcoord*float2(119,52)+float2(181,382);
+        float curve=expressionPose.x, w=expressionPose.y, opening=expressionPose.z;
+        float u=(p.x-240.0)/(w-2.5*opening);
+        float d=abs(u), y=p.y;
+        float taper=max(0.0,1.0-u*u);
+        float seam=408.0+curve*(taper-0.57)-u*expressionPose.w;
+        float top=seam-(1.28+9.6*opening)*taper;
+        float bottom=seam+(1.28+13.0*opening)*taper;
+        float mask=smoothstep(top-0.8,top+0.8,y)*(1.0-smoothstep(bottom-0.8,bottom+0.8,y))*(1.0-smoothstep(0.92,1.02,d));
+        float3 skin=float3(0.86,0.51,0.392)-0.032*min(1.0,abs(p.x-240.0)/40.0);
+        float tongue=smoothstep(bottom-8.0*opening-1.0,bottom-8.0*opening+1.0,y)*opening;
+        float3 ink=mix(float3(0.115,0.022,0.026),float3(0.68,0.17,0.19),tongue);
+        float teeth=smoothstep(0.35,0.9,opening)*smoothstep(0.0,9.0,curve)*smoothstep(top+0.4,top+1.4,y)*(1.0-smoothstep(top+3.0*taper,top+3.0*taper+0.8,y));
+        ink=mix(ink,float3(0.94,0.86,0.79),teeth);
+        float shine=(1.0-smoothstep(0.0,1.0,length(float2(u*2.7,(y-bottom-3.0)*0.62))));
+        float3 col = mix(skin,ink,mask)+float3(0.05,0.09,0.08)*shine;
+        float alpha = max(mask,1.0-smoothstep(0.62,1.0,length(float2((p.x-240.0)/56.0,(y-408.0)/13.5))));
+        alpha*=smoothstep(0.0,0.16,abs(curve-6.0)+opening+abs(w-37.0));
+        alpha*=smoothstep(0.53,0.72,dot(_surface.normal,_surface.view));
+        _surface.diffuse=float4(col*alpha,alpha);
+        """
 }

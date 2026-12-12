@@ -140,6 +140,7 @@ struct WardrobeItem: Identifiable, Equatable {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains(":")
     }
     var isAccessory: Bool { spec.slot == .accessory }
+    var isBuiltin: Bool { BuiltinClothing.items.contains { $0.id == id } }
     var isGarment: Bool { !isAccessory && spec.mesh != nil }
     var paints: Bool { !isAccessory && !isGarment && (spec.overlay != nil || spec.mask != nil) }
     /// Everything that changes how the garment is fitted to the body.
@@ -155,6 +156,7 @@ struct WardrobeItem: Identifiable, Equatable {
          (spec.fabric ?? .none).rawValue, String(spec.fabricScale ?? 1), spec.part ?? ""].joined(separator:"|")
     }
     var summary: String {
+        if isBuiltin { return "内置" }
         if isAccessory { return "挂在" + WardrobeBones.title(spec.bone ?? "Head") }
         var parts = [isGarment ? "服装模型" : (spec.overlay != nil ? "贴图" : "遮罩")]
         if isGarment, let follow = spec.follow, follow != .auto { parts.append(follow == .skirt ? "裙摆" : "贴身") }
@@ -170,6 +172,20 @@ struct Outfit: Codable, Equatable {
     /// Slot raw value to item id, for the four garment slots.
     var worn: [String:String] = [:]
     var accessories: [String] = []
+
+    init(worn: [String:String] = [:], accessories: [String] = []) {
+        self.worn = worn
+        self.accessories = accessories
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        worn = try fields.decodeIfPresent([String:String].self, forKey: .worn) ?? [:]
+        accessories = try fields.decodeIfPresent([String].self, forKey: .accessories) ?? []
+        // Only retire the bundled shoe. Preserve custom pairs and the other slots.
+        let slot = WardrobeSlot.shoes.rawValue
+        if worn[slot] == "misaka-black-loafers" { worn[slot] = nil }
+    }
 
     func resolve(_ items: [WardrobeItem]) -> (layers: [WardrobeItem], garments: [WardrobeItem], accessories: [WardrobeItem]) {
         let byID = Dictionary(items.map { ($0.id,$0) }, uniquingKeysWith: { a,_ in a })
@@ -218,7 +234,7 @@ extension Library {
             let created = (try? folder.resourceValues(forKeys:[.creationDateKey]).creationDate) ?? .distantPast
             return (created,WardrobeItem(id:folder.lastPathComponent,folder:folder,spec:spec))
         }
-        return items.sorted { $0.0 < $1.0 }.map(\.1)
+        return (profile == "original" ? BuiltinClothing.items : []) + items.sorted { $0.0 < $1.0 }.map(\.1)
     }
     /// Copies the source into the character's wardrobe and checks that every named file loads.
     func importWardrobe(_ source: URL, as kind: WardrobeImport, profile: String) throws -> WardrobeItem {
@@ -304,11 +320,13 @@ extension Library {
         if let tint = spec.tint, OutfitPainter.color(tint) == nil { throw PetError("颜色 \(tint) 应为 #RRGGBB") }
     }
     func save(_ item: WardrobeItem) throws {
+        guard !item.isBuiltin else { throw PetError("内置服饰随应用提供") }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys,.withoutEscapingSlashes]
         try encoder.encode(item.spec).write(to:item.folder.appendingPathComponent("item.json"),options:.atomic)
     }
     func trashWardrobe(_ item: WardrobeItem) throws {
+        guard !item.isBuiltin else { throw PetError("内置服饰随应用提供") }
         try FileManager.default.trashItem(at:item.folder,resultingItemURL:nil)
     }
 }

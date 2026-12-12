@@ -1,0 +1,517 @@
+"""Build the skinned garments in the fitted character's bind space (millimetres).
+Prebake cotton.png with bake_jersey.swift and denim.jpg with project_denim.swift.
+Run with Blender 4.5 bpy:
+python3 Tools/tailor.py Build/Misaka.app/Contents/Resources Resources/Clothing Build/Misaka-clothes.blend
+The binary plists store the mesh, material groups, bone names and original faces replaced.
+"""
+from collections import defaultdict
+from pathlib import Path
+import plistlib
+import sys
+import numpy as np
+
+import finish_clothing as blender
+
+source, out, project = map(Path, sys.argv[1:])
+blender.start(out)
+vertices = np.fromfile(source/'character.figure', '<f4').reshape(-1, 8)
+faces = np.fromfile(source/'character.tri', '<u4').reshape(-1, 3)
+cx, cy, cz = vertices[faces, :3].mean(1).T * 1000
+ax = abs(cx)
+# Cut the old sewn garment at its waist and below its socks. The replacement surfaces
+# overlap at the openings. No skirt, lining, or original leg vertices drive the jeans.
+lower = (ax < 130) & (cy < 738)
+shoe = cy < 76
+sleeve = (ax-64)*.83 - (cy-925)*.56
+head = (cy > 993) | ((cy > 948) & (cz < -54)) | ((cy > 965) & (ax > 40)) | ((cy > 980) & (cz > 1))
+# Keep the roots of the sewn pleats under the short tee's skirt band.
+# A horizontal cut through the folds opens slivers during a seated bend.
+# The old vest dips lower at the front. Hide its last triangles behind the
+# new waistband, keeping the back pleats and the 683 mm lower rim covered.
+cutline = np.where(cz > 0, 690, 695)
+upper = (cy >= 682) & ((cy >= cutline) | (ax >= 130)) & (ax < 168) & ((ax < 95) | (sleeve < 103)) & ~head
+upper |= (sleeve >= 92) & (sleeve < 257) & (ax > 116) & (cy > 735) & (cy < 910)
+
+
+def smooth(x, lo, hi):
+    t = min(1, max(0, (x-lo)/(hi-lo)))
+    return t*t*(3-2*t)
+
+
+def mix(a, b, t):
+    return a+(b-a)*t
+
+
+class Mesh:
+    def __init__(self):
+        self.points, self.uv, self.weights, self.bones = [], [], [], []
+        self.parts = defaultdict(list)
+
+    def row(self, points, material, previous=None, flip=False):
+        start = len(self.points)
+        for position, weights, uv in points:
+            self.points.append(position)
+            self.uv.append(uv)
+            self.weights.append(weights)
+        if previous is not None:
+            for k in range(len(self.points)-start-1):
+                a, b = previous+k, start+k
+                self.parts[material].extend([(a,b+1,a+1),(a,b,b+1)] if flip else [(a,a+1,b+1),(a,b+1,b)])
+        return start
+
+    def save(self, name, hide):
+        blender.finish(self, name)
+        if name == 'jeans':
+            assert len(self.support)==len(self.points) and np.isfinite(self.support).all()
+            (out/'jeans-pelvis.bin').write_bytes(self.support.tobytes())
+        pos = np.asarray(self.points, dtype=float)
+        norms = np.zeros_like(pos)
+        for group in self.parts.values():
+            corners = pos[np.asarray(group)]
+            n = np.cross(corners[:,1]-corners[:,0],corners[:,2]-corners[:,0])
+            for index in np.asarray(group).T:
+                np.add.at(norms, index, n)
+        # Smooth the duplicated vertices along panel seams, even across UV boundaries.
+        _, weld = np.unique(pos.round(4),axis=0,return_inverse=True)
+        summed = np.zeros_like(norms)
+        np.add.at(summed, weld, norms)
+        normals = summed[weld]
+        normals /= np.maximum(np.linalg.norm(normals,axis=1,keepdims=True),1e-9)
+        data = np.column_stack([pos*.001,normals,self.uv]).astype('<f4')
+        ids = np.zeros((len(data),4),dtype='<u2')
+        weights = np.zeros((len(data),4),dtype='<f4')
+        for i, influences in enumerate(self.weights):
+            for k, (bone, w) in enumerate(influences.items()):
+                if bone not in self.bones:
+                    self.bones.append(bone)
+                ids[i,k] = self.bones.index(bone)
+                weights[i,k] = w
+        assert np.allclose(weights.sum(1),1) and (weights>=0).all()
+        assert np.isfinite(data).all() and not any('Skirt' in b for b in self.bones)
+        parts = [dict(finish=k, indices=np.array(v,dtype='<u4').tobytes()) for k,v in self.parts.items()]
+        with (out/(name+'.mesh')).open('wb') as f:
+            plistlib.dump(dict(vertices=data.tobytes(),joints=ids.tobytes(),weights=weights.tobytes(),
+                               bones=self.bones,parts=parts,hidden=np.packbits(hide,bitorder='little').tobytes(),
+                               faceCount=len(hide)),f,fmt=plistlib.FMT_BINARY)
+
+
+def ellipse(count=48):
+    for i in range(count+1):
+        a = 2*np.pi*i/count
+        yield np.sin(a), np.cos(a), i/count
+
+
+# Use one smooth cutting block for both sides of the waistband. Interpolating
+# slopes stops a change of ring spacing from becoming a visible corner.
+block = np.array([(660,76,53,-10),(682,87,60,-10),(694,85,59,-9),(708,81,57,-7),
+                  (731,77.5,53.5,-6),(747,72.2,50.8,-5.2),(759,68.4,48.5,-4.2),
+                  (775,64,46,-3),(792,62,43,-2),(806,60,41,-2),(821,57,38,-2)])
+slopes = np.gradient(block[:,1:],block[:,0],axis=0)
+
+
+def torso(h):
+    i = np.clip(block[:,0].searchsorted(h)-1,0,len(block)-2)
+    span = block[i+1,0]-block[i,0]
+    t = (h-block[i,0])/span
+    return (mix(block[i,1:],block[i+1,1:],t*t*(3-2*t))
+            +span*t*(1-t)*((1-t)*slopes[i]-t*slopes[i+1]))
+
+
+def rise(angle):
+    # A gently scooped front and a slightly higher back under the yoke.
+    c = np.cos(angle)
+    return 750-4*c-3*max(c,0)**3+.6*np.sin(3*angle+.5)
+
+
+def band(angle, drop, offset=0):
+    s,c = np.sin(angle),np.cos(angle)
+    h = rise(angle)-drop
+    rx,rz,z = torso(h)
+    welt = .7*np.exp(-((drop-19)/1.25)**2)-.47*np.exp(-((drop-21.2)/.8)**2)
+    ease = 2.45+.65*smooth(drop,0,18)+1.25*smooth(drop,18,30)
+    overlap = .85*np.exp(-((angle-.05)/.12)**2)
+    d = ease+welt+overlap+offset
+    return np.array([(rx+d)*s,h,z+(rz+d)*c])
+
+
+def jeans():
+    mesh = Mesh()
+    # Ring controls: elevation, centre of leg, half width, centre depth, half depth.
+    shape = np.array([
+        # Let the back of the calf take up the ease. The front follows
+        # the shin into a straighter, slightly open turned hem.
+        (115,61,38,-28,38), (150,61,37,-29,37), (195,60,37,-30,38),
+        (244,59,39,-30,40), (278,58,40.5,-29,42), (304,58,40.5,-27,42),
+        (340,56,39,-22,40), (370,54,38,-18,39), (396,53,38.5,-15,40),
+        (435,52,41,-11,41), (478,51,44,-9,43), (520,51,47,-8,46),
+        (563,50,49,-8,49), (590,50,50,-8,51),
+        (615,50,51,-10,55), (656,52,52,-11,63)])
+    heights = sorted(set(range(115,615,9)) | {116,118,125,127,615,625,635,645,655,667,680,688,694,700,706,712,717,722,726,728,729,730,731,732,736,741,746,748,749,750})
+    for side, leg, opposite in [(1,'Left','Right'),(-1,'Right','Left')]:
+        previous = None
+        for h in heights:
+            centre, width, depth, radius = (np.interp(h,shape[:,0],col) for col in shape.T[1:])
+            merge = smooth(h,552,615)
+            knee = smooth(h,345,448)
+            points = []
+            for sn, cs, u in ellipse(64):
+                if h>615 and u>.5:
+                    break
+                # Close the inseam on the sagittal plane. The two panels share
+                # positions and weights on the complete rise, from fly to back.
+                x = mix(centre+width*sn, (centre+width)*max(sn,0),merge)
+                ripple = np.exp(-((h-385)/39)**2)*np.sin(h*.17+sn*2.5+side)*1.1
+                ripple += np.exp(-((h-641)/39)**2)*np.sin(h*.26+sn*4)*1.25
+                ripple += .6*np.sin(sn*9+cs*5+h*.019)*smooth(530-h,0,180)
+                if h in (116,125):
+                    ripple += .8
+                x += sn*ripple*(1-merge)
+                z = depth+(radius+mix(ripple,0,merge*(1-abs(sn))))*cs
+                y = h+min(sn,0)*merge*17-6*cs*smooth(h,685,750)
+                y += (1.6*sn+1.1*cs)*smooth(175-h,0,60)
+                if h>656:
+                    # Join the fullest hip to the waistband with one tangent-
+                    # continuous curve. Avoid a shelf below the pocket openings.
+                    angle = side*2*np.pi*u
+                    if h>=725:
+                        cut = band(angle,750-h)
+                    else:
+                        t = (h-656)/69
+                        seat = np.array([side*104*sn,656,-11+63*cs])
+                        end = band(angle,25)
+                        slope = (band(angle,24)-band(angle,26))/2
+                        slope[1] = 1
+                        cut = mix(seat,end,t*t*(3-2*t))
+                        cut += 69*t*(1-t)*((1-t)*np.array([0,1,0])-t*slope)
+                    x,y,z = cut*[side,1,1]
+                hip = smooth(y,586,711)
+                same = mix(1, .5+.5*smooth(x,0,32),merge)
+                weights = {leg+'Leg':1-knee,leg+'UpLeg':knee*(1-hip)*same,
+                           opposite+'UpLeg':knee*(1-hip)*(1-same),'Hips':hip*knee}
+                panel = (512 if side>0 else 0)+.5+511*u
+                points.append(((side*x,y,z),weights,(panel/1024,(750-h)/635)))
+            previous = mesh.row(points,'denim',previous,side<0)
+        # Fold the band in toward the waist so its top edge has a visible
+        # thickness and meets the torso, including in the side view.
+        for inset,drop in [(.45,-.42),(1.3,-.48),(2.3,.10),(3.7,2.8),(4.5,6.5)]:
+            rim = []
+            for sn,cs,u in ellipse(64):
+                if u>.5:
+                    break
+                panel = (512 if side>0 else 0)+.5+511*u
+                rim.append((band(side*2*np.pi*u,drop,-inset),{'Hips':1},(panel/1024,(1.7+abs(drop))/635)))
+            previous = mesh.row(rim,'denim',previous,side<0)
+    # Bare ankles close inside the shoe opening.
+    for side, leg in [(1,'Left'),(-1,'Right')]:
+        previous = None
+        for h,r,depth in [(32,19,-17),(40,22,-23),(55,21,-26),(69,19,-29),(83,18,-30),(101,18,-30),(131,20,-31),(155,22,-31)]:
+            shin = smooth(h,44,92)
+            previous = mesh.row([((side*61+r*s,h,depth+(r+3)*c),
+                                  {leg+'Leg':shin,leg+'Foot':1-shin},(u,h*.006))
+                                 for s,c,u in ellipse(32)],'skin',previous)
+    blender.tailor_band(mesh,band)
+    mesh.save('jeans',lower & ~shoe)
+
+
+def tee():
+    mesh = Mesh()
+    # Layout in bake_jersey.swift. The two sleeves have their own grain
+    # and cuff direction. Leave a gutter between charts for mip filtering.
+    def body_uv(u, h):
+        return u, (24 + 640*(h-792)/170)/1024
+
+    def sleeve_uv(u, v):
+        return (16 + (1024 if side < 0 else 0) + 992*u)/2048, (736 + 384*v)/1024
+
+    # The short top has its own lower edge. The narrow waist behind it is
+    # anchored independently so a bend cannot open a gap above the belt.
+    # Denser loops just around the navel. Its recess and shadow follow the torso
+    # through a bend, with no separate decal or floating patch of geometry.
+    angles = sorted(set(np.linspace(-np.pi,np.pi,65)) | {i*.013 for i in range(-7,8)})
+    previous = None
+    for h in sorted(set(block[:,0]) | set(range(733,757,2)) | set(range(756,778)) | {784,799}):
+        rx,rz,centre = torso(h)
+        t = smooth(h,754,786)
+        upper_spine = smooth(h,784,831)
+        weights = {'Hips':1-t,'Spine':t-upper_spine,'Spine1':upper_spine}
+        finish = 'waistband' if h<=694 else 'waistExtension' if h<=731 else 'midriff'
+        ring = []
+        for angle in angles:
+            x = rx*np.sin(angle)
+            z = centre+rz*np.cos(angle)
+            if abs(angle)<.35:
+                d = ((x+.07*(h-766))/2.6)**2+((h-766)/4.7)**2
+                z += .35*np.exp(-.35*d)-3.1*np.exp(-d)
+            ring.append(((x,h,z),weights,(angle/(2*np.pi)+.5,(h-766)/128+.5)))
+        previous = mesh.row(ring,finish,previous)
+    # A turned hem with two narrow rows of topstitching, soft folds above
+    # the side seams, and a shallow rib neckline dropping slightly in front.
+    previous = None
+    rows = {}
+    for h,rx,rz,centre in [
+            (793,72,52,-2),(792,74,54,-2),(793,75,55,-2),(798,74.8,54.7,-2),
+            (799,74.4,54.4,-2),(800,74.7,54.6,-2),(801,74.2,54.2,-2),(803,74,54,-2),
+            (811,73,54,-1),(823,72,54,0),(835,72,55,1),(848,73,56,2),
+            (856,74,57,3),(864,75,57,3),(873,76,58,3),(882,77,58,3),(895,78,56,1),
+            (911,79,53,-4),(922,80,49,-8),(932,80,45,-12),(939,77,41,-14),(947,65,37,-15),
+            (950,55,34,-15),(952,51,33,-15),(953,50,32,-15),(954,49,33,-15),
+            (955,48,33,-15),(957,45,32,-15),(960,42,30,-15),(961,41,29,-15),(960,40,28,-15)]:
+        ring = []
+        for sn,cs,u in ellipse(96):
+            angle = 2*np.pi*u
+            shoulder = smooth(h,893,950)*smooth(abs(sn)*rx,31,82)
+            arm = 'Left' if sn>0 else 'Right'
+            chest = smooth(h,811,890)
+            waist = 1-smooth(h,766,831)
+            flutter = .43*(1-smooth(h,792,822))
+            fold = (.8*np.sin(9*angle+.018*h)+.52*np.cos(15*angle-.021*h))*(1-smooth(h,807,875))
+            fold += 2.7*np.sin(.18*h+abs(sn)*12+sn)*np.exp(-((h-868)/27)**2)*abs(sn)**3
+            fold += 1.55*np.cos(14*angle+h*.041)*np.exp(-((h-830)/44)**2)*abs(sn)
+            # Inset side seams with subtle welts.
+            fold += (1-smooth(h,864,900))*(.55*np.exp(-((abs(cs)-.055)/.042)**2)-.85*np.exp(-(cs/.035)**2))
+            x = (rx+fold)*sn
+            y = h-20*max(cs,0)**2*smooth(h,909,957)
+            y += (3*cs+1.0*np.sin(angle*3)+1.0*np.cos(4*angle))*(1-smooth(h,801,842))
+            z = centre+(rz+fold)*cs
+            if h>=939:
+                weights = {'Spine2':1-shoulder*.71,arm+'Shoulder':shoulder*.43,arm+'Arm':shoulder*.28}
+            elif h>=850:
+                weights = {'Spine2':chest-shoulder*.70,'Spine1':1-chest,
+                           arm+'Shoulder':shoulder*.36,arm+'Arm':shoulder*.34}
+            else:
+                weights = {'Spine':waist-flutter,'ShirtHem':flutter,'Spine1':1-waist-chest,'Spine2':chest}
+            ring.append(((x,y,z),weights,body_uv(u,h)))
+        finish = 'binding' if h>=954 or h<=803 else 'cotton'
+        previous = mesh.row(ring,'thread' if h in (799,801,953) else finish,previous)
+        rows[h] = previous
+    # Stitch the neck directly to the inner ring of the ribbing. The front
+    # drops farther than the nape, including when the head looks down.
+    for h,rx,rz,drop,neck,head_weight in [(962,35,26,18,.18,0),(966,26,23,10,.48,0),
+                                         (973,23,21,4,.8,0),(989,22,21,0,1,.36),(1012,24,24,0,1,1)]:
+        weights = {'Spine2':1-neck,'Neck':neck-head_weight,'Head':head_weight}
+        previous = mesh.row([((rx*s,h-drop*max(c,0)**2,-16+rz*c),weights,(u,0))
+                             for s,c,u in ellipse(96)],'skin',previous)
+    for side, arm in [(1,'Left'),(-1,'Right')]:
+        def section(t, radius, weights):
+            for s,c,u in ellipse(48):
+                ripple = 1.45*np.cos(7*u*2*np.pi+.033*t)*np.exp(-((t-44)/24)**2) if radius>=27 else 0
+                r = radius+ripple
+                x = side*(64+.83*t+.56*r*s)
+                y = 925-.56*t+.83*r*s
+                z = -21+.07*t+r*c
+                yield (x,y,z), weights, sleeve_uv(u,t/110)
+        previous = None
+        # One continuous surface from inside the sleeve through the elbow.
+        # Bury the final rings in the existing wrist, retaining finger weights.
+        for t,r,z in [(41,20,-18),(77,19,-15),(100,17.6,-14),(120,16.7,-13.5),
+                      (135,16.3,-13.5),(146,17.3,-13),(155,18.3,-12),(162,18.8,-11),
+                      (170,18.8,-10),(178,18.6,-9),(188,17.9,-8),(200,16.5,-6),
+                      (215,15,-4),(230,13.4,-2),(242,12.4,-.4),(250,11.5,1),
+                      (257,11,2),(262,10,3),(268,9,4),(274,6.5,5)]:
+            elbow, wrist = smooth(t,117,214), smooth(t,235,287)
+            weights = {arm+'Arm':1-elbow,arm+'ForeArm':elbow-wrist,arm+'Hand':wrist}
+            ring = [((side*(64+.83*t+.56*r*s),925-.56*t+.83*r*s,z+.94*r*c),
+                     weights,(u,t/275)) for s,c,u in ellipse(48)]
+            previous = mesh.row(ring,'skin',previous,side>0)
+        # Cut out a six-row armhole. Trace its boundary in the same order
+        # as the sleeve, starting at the front notch and going over the cap.
+        mid = 24 if side>0 else 72
+        opening = [rows[h] for h in (873,882,895,911,922,932,939)]
+        def ix(row,col):
+            return opening[row]+mid+side*col
+        cut = {ix(row,col) for row in range(1,6) for col in range(-8,9)}
+        kept = []
+        cloth = mesh.parts['cotton']
+        for i in range(0,len(cloth),2):
+            if cut.isdisjoint(cloth[i]+cloth[i+1]):
+                kept.extend(cloth[i:i+2])
+        mesh.parts['cotton'] = kept
+        loop = ([ix(i,-9) for i in range(3,6)] + [ix(6,j) for j in range(-9,9)] +
+                [ix(i,9) for i in range(6,0,-1)] + [ix(0,j) for j in range(9,-9,-1)] +
+                [ix(i,-9) for i in range(3)])
+        seam = []
+        for (s,c,u), index in zip(ellipse(48),loop):
+            target = np.array([side*(65+6*s+4*s*s),910+36*s,-11+34*c-4*s])
+            point = mix(np.array(mesh.points[index]),target,.76)
+            mesh.points[index] = point
+            seam.append((point,mesh.weights[index],sleeve_uv(u,0)))
+        seam.append((seam[0][0],seam[0][1],sleeve_uv(1,0)))
+        # Blender welds both UV charts along the armhole. Ease the sleeve
+        # crown over the shoulder, then take in the cloth just under the arm.
+        previous = mesh.row(seam,'cotton')
+        for f,d,finish in [(.035,-.4,'armhole'),(.085,.45,'cotton'),(.16,.48,'cotton'),
+                           (.34,0,'cotton'),(.61,0,'cotton'),(.84,0,'cotton'),(1,0,'cotton')]:
+            ring = []
+            for i,(s,c,u) in enumerate(ellipse(48)):
+                root,w,_ = seam[i]
+                end = np.array([side*(64+.83*40+.56*33*s),925-.56*40+.83*33*s,-18.2+33*c])
+                p = mix(root,end,f)
+                extra = np.array([side*(2+3*max(s,0)),3.5*s,3*c])
+                p += 4*f*(1-f)*extra + d*np.array([side*.55,.82*s,c])
+                blend = smooth(f,0,1)
+                weights = {b:v*(1-blend) for b,v in w.items()}
+                weights[arm+'Arm'] = weights.get(arm+'Arm',0)+blend
+                ring.append((p,weights,sleeve_uv(u,f*.38)))
+            previous = mesh.row(ring,finish,previous,side>0)
+        for t,r in [(48,32.4),(55,32),(60,32),(64,32.2),(65,32),(66,32.4),(67,32.1),
+                    (68,32.6),(73,33),(74,32.4),(74,30),(71,30)]:
+            finish = 'thread' if t in (65,67) else 'binding' if t>=64 else 'cotton'
+            previous = mesh.row(list(section(t,r,{arm+'Arm':1})),finish,previous,side>0)
+    mesh.save('tee',upper)
+
+
+def mary_janes():
+    mesh = Mesh()
+
+    def seat(z):
+        return 44-16*smooth(z,-30,52)+5*smooth(z,75,111)
+
+    def width(c):
+        return (31+3*c)*(1+.46*c*c)
+
+    def normal(v):
+        return v/max(np.linalg.norm(v),1.e-9)
+
+    for side, foot in [(1,'Left'),(-1,'Right')]:
+        def vertex(x,y,z):
+            # Keep the stiff platform together. Just the toe flexes on push-off.
+            toe = .32*smooth(z,35,94)
+            return (side*(61+.065*(z+28)+x),y,z), {foot+'Foot':1-toe,foot+'ToeBase':toe}, (x/85+.5,(z+80)/200)
+
+        def tube(curve, radius, material, guide, closed=False):
+            previous = None
+            for i in range(len(curve)+int(closed)):
+                j = i%len(curve)
+                a = curve[j-1 if closed else max(j-1,0)]
+                b = curve[(j+1)%len(curve) if closed else min(j+1,len(curve)-1)]
+                axis = normal(b-a)
+                u = normal(np.cross(axis,guide))
+                v = np.cross(axis,u)
+                points = [vertex(*(curve[j]+radius*(c*u+s*v))) for s,c,_ in ellipse(8)]
+                previous = mesh.row(points,material,previous,side<0)
+
+        # Chunky rubber platform. Tread cut-outs run all the way across the sole,
+        # including those on the disconnected heel below the arch.
+        levels = [(-76,2),(-75,1),(-73,0),(-69,0),(-65,0),(-20,0),(-19,1),(-18,22),
+                  (-17,24),(-15,25),(-9,24),(12,15),(16,13),(17,11),(18,1),(19,0),
+                  (21,0),(90,0),(101,3),(106,5),(110,8),(111,9),(112,10)]
+        for middle in [-59,-45,-31,28,42,56,70,84,97]:
+            lift = max(0,(middle-90)*.27)
+            levels.extend((middle+d,lift+h) for d,h in [(-3,0),(-2,7),(-1.6,7.4),(1.6,7.4),(2,7),(3,0)])
+        previous = None
+        for z,low in sorted(levels):
+            c = (z-18)/94
+            w = (width(c)+5.3)*np.sqrt(max(0,1-c*c))
+            hi = seat(z)
+            floor = max(low,2.7*smooth(z,90,101))
+            top = w*.935
+            profile = [(-.95*w,floor),(.95*w,floor),(w,floor+1),(w*.96,hi-5),
+                       (top,hi-2),(top*.96,hi),(-top*.96,hi),(-top,hi-2),
+                       (-w*.96,hi-5),(-w,floor+1),(-.95*w,floor)]
+            previous = mesh.row([vertex(x,y,z) for x,y in profile],'rubber',previous,side<0)
+
+        # The narrow seam above the outsole, rounded welt, and the upper all use
+        # the same last. Keep the edge of the upper tucked inside the welt.
+        previous = None
+        for extra, rise, finish in [(1,-2,'sole'),(4,-1.7,'sole'),(5,-.4,'edge'),(4,1,'edge'),
+                                     (2,1.4,'sole'),(2.9,2.7,'sole'),(3.5,5.4,'welt'),(3.1,8,'welt'),
+                                     (2,9.4,'welt'),(-1,10,'welt'),(-2,8,'sole')]:
+            ring = []
+            for s,c,_ in ellipse(80):
+                z = 18+(87+extra)*c
+                ring.append(vertex((width(c)+extra)*s,seat(z)+rise,z))
+            previous = mesh.row(ring,finish,previous,side<0)
+
+        # Round patent toe and heel counter rolling inward to a low U-shaped opening.
+        def last(s,c):
+            z = 18+87*c
+            x = width(c)*s
+            bottom = np.array([x,seat(z)+8,z])
+            lip_z = -2+59*c
+            lip_y = np.interp(lip_z,[-61,-48,-30,-10,12,30,46,57],[96,89,80,69,61,58,60,66])
+            lip = np.array([s*(23.5+1.7*c)*(1+.52*c*c),lip_y,lip_z])
+            return bottom,lip
+        previous = None
+        for t in np.linspace(0,1,17):
+            ring = []
+            for s,c,_ in ellipse(80):
+                bottom,lip = last(s,c)
+                control = bottom+np.array([5*s,lip[1]-bottom[1]+3,5*c])
+                # Keep toe volume well forward of the opening.
+                p = mix(mix(bottom,control,t),mix(control,lip,t),t)
+                p[2] += 4.5*max(c,0)**4*np.sin(t*np.pi)
+                p[1] += 4.8*max(c,0)**5*np.sin(t*np.pi)
+                ring.append(vertex(*p))
+            previous = mesh.row(ring,'patent',previous,side<0)
+        lip = [last(s,c)[1] for s,c,_ in list(ellipse(80))[:-1]]
+        tube(lip,.85,'piping',[0,1,0],True)
+        for shift,drop in [(1,0),(2,-2),(3,-10),(6,-18)]:
+            ring = []
+            for s,c,_ in ellipse(80):
+                p = last(s,c)[1]+np.array([-s*shift,drop,-c*shift])
+                ring.append(vertex(*p))
+            previous = mesh.row(ring,'lining',previous,side<0)
+        # Blend the instep into the same shin as the bare ankle. The back
+        # of the opening follows the heel early, the vamp stays on the foot.
+        # Bury the last ring inside the ankle even at full dorsiflexion.
+        previous = None
+        for y,w,z,length in [(45,24,1,65),(53,24,2,61),(60,23,4,55),(66,22,0,49),
+                             (73,21,-8,41),(81,20,-15,34),(87,18.5,-20,28),(91,17,-24,23),(97,14,-30,16)]:
+            ring = []
+            for s,c,_ in ellipse(48):
+                p, weights, uv = vertex(w*s,y,z+length*c)
+                shin = smooth(y,67+16*smooth(c,-.65,.8),96)
+                if shin>0:
+                    weights[foot+'Foot'] -= shin
+                    weights[foot+'Leg'] = shin
+                ring.append((p,weights,uv))
+            previous = mesh.row(ring,'instep',previous,side<0)
+
+        # Wrap a bevelled, edge-stitched diagonal strap around the instep.
+        def strap(t, across, out):
+            a = t*np.pi/2
+            start = np.array([32.5*np.sin(a),94-40*(1-np.cos(a)),8-37*(1-np.cos(a))])
+            along = normal(np.array([32.5*np.cos(a),-40*np.sin(a),-37*np.sin(a)]))
+            outward = normal(np.array([np.sin(a),.71*np.cos(a),.7*np.cos(a)]))
+            width_axis = normal(np.cross(along,outward))
+            # Lift the diagonal band across the piping before it turns into the heel.
+            lift = 1.05*np.exp(-((abs(t)-.71)/.135)**2)
+            return start+width_axis*across+normal(np.cross(width_axis,along))*(out+lift)
+        path = np.linspace(-1,1,49)
+        cross_section = [(-6.6,-1),(6.6,-1),(7,-.45),(7,.6),(6.6,1.05),
+                         (5,1.15),(0,1.3),(-5,1.15),(-6.6,1.05),(-7,.6),(-7,-.45),(-6.6,-1)]
+        previous = None
+        for t in path:
+            previous = mesh.row([vertex(*strap(t,u,v)) for u,v in cross_section],'patent',previous,side<0)
+        for t in (-1,1):
+            # Turn the ends into the counter to close the leather under the buckle.
+            end = None
+            for offset in (np.zeros(3),np.array([t*5.4,1.44,1.4])):
+                row = [vertex(*(strap(t,u,v) - offset)) for u,v in cross_section]
+                end = mesh.row(row,'patent',end,side*t<0)
+        for edge in (-5.85,5.85):
+            tube([strap(t,edge,1.16) for t in path],.25,'stitch',[0,1,0])
+
+        # Mirror the buckle onto the outside of each shoe. The pin and rolled
+        # corners are actual silver geometry seen in profile and in motion.
+        centre = strap(.646,0,3.4)
+        axis = normal(strap(.65,0,3.4)-strap(.64,0,3.4))
+        across = normal(strap(.646,1,3.4)-centre)
+        facing = normal(np.cross(across,axis))
+        corners = []
+        for i,(u,v) in enumerate([(1,1),(-1,1),(-1,-1),(1,-1)]):
+            for a in np.linspace(i*np.pi/2,(i+1)*np.pi/2,6):
+                corners.append(centre+(u*7.6+2*np.cos(a))*axis+(v*6.7+2*np.sin(a))*across)
+        tube(corners,1.3,'silver',facing,True)
+        tube([centre+axis*i+facing*j for i,j in [(-9.5,0),(-6,0),(-2,-.6),(0,-2.8)]],
+             .92,'silver',across)
+        for t in (.39,.49):
+            ring = [strap(t+.011*s,c,1.32) for s,c,_ in list(ellipse(12))[:-1]]
+            tube(ring,.24,'eyelet',strap(t,0,2)-strap(t,0,1),True)
+    mesh.save('mary-janes',shoe)
+
+
+jeans()
+tee()
+mary_janes()
+blender.save(project)

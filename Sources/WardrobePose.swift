@@ -1,0 +1,241 @@
+import simd
+
+/// Shared by the school uniform and the separate tops, bottoms and shoes.
+/// One skeleton drives every layer. Only cloth-specific offsets depend on
+/// the worn pieces. Imported actors keep their own retargeted animation.
+final class WardrobePose {
+    typealias Point = SIMD3<Float>
+    private let character: Character
+    private let hips: Int
+    private let chains: [[Int]]
+    private let arms: DenimArms
+    private let hands: [ArmChain]
+    private let rightWrist: Int?
+    private let waist: WaistFit
+    private let knees, feet: DenimFeet
+    private let denim, tee: Bool
+
+    init?(_ character:Character, denim:Bool = false, tee:Bool = false) {
+        self.character=character
+        self.denim=denim
+        self.tee=tee
+        let bones=character.info.bones
+        guard let hips=bones.firstIndex(where:{$0.name=="mixamorig:Hips"}) else {return nil}
+        self.hips=hips
+        chains=["Left","Right"].map { side in
+            ["UpLeg","Leg","Foot"].compactMap { part in bones.firstIndex(where:{$0.name=="mixamorig:"+side+part}) }
+        }
+        guard chains.allSatisfy({$0.count==3}) else {return nil}
+        let indices=Dictionary(uniqueKeysWithValues:bones.enumerated().map { ($0.element.name,$0.offset) })
+        rightWrist=indices["mixamorig:RightHand"]
+        hands=["Left","Right"].compactMap { ArmChain($0,indices:indices,rest:character.rest) }
+        arms=DenimArms(character)
+        waist=WaistFit(character)
+        knees=DenimFeet(character,knees:true)
+        feet=DenimFeet(character)
+    }
+
+    private func ease(_ lo:Float,_ hi:Float,_ t:Float)->Float {
+        let s=min(1,max(0,(t-lo)/(hi-lo)))
+        return s*s*(3-2*s)
+    }
+    private func unit(_ a:Point)->Point { a/max(1e-7,simd_length(a)) }
+
+    func fit(_ pose:inout [Transform], action:PetAction, time:Double) {
+        if action.rawValue == "Air_Squat" { fitSquat(&pose) }
+        knees.fit(&pose,action:action,time:time)
+        if action != .sit && action.rawValue != "Air_Squat" {
+            for chain in chains { fitAnkle(&pose,chain:chain) }
+        }
+        feet.fit(&pose,action:action,time:time)
+        waist.fit(&pose,action:action,time:time,denim:denim,tee:tee)
+        // The source salsa capture flips palm roll across the ±180°
+        // branch in a single frame. Follow the shorter arc between the
+        // neighbouring stable keys before distributing that roll.
+        if action.rawValue == "Salsa_Dancing_9", let i=rightWrist, time*30>138, time*30<145 {
+            let a=character.sample(action,138.0/30)[i].rotation
+            let b=character.sample(action,145.0/30)[i].rotation
+            pose[i].rotation=simd_slerp(a,b,ease(138,145,Float(time*30)))
+        }
+        for hand in hands { hand.fit(&pose,rest:character.rest) }
+        arms.fit(&pose,action:action,time:time,denim:denim,tee:tee)
+    }
+
+    // Measure the shin in the shoe's frame so a high kick or a floor
+    // spin does not trigger the limit just because the body is rotated.
+    private func fitAnkle(_ pose:inout [Transform], chain:[Int]) {
+        let foot=chain[2], rest=character.rest
+        let shin=rest[hips].rotation*rest[chain[0]].rotation*rest[chain[1]].rotation
+        let bind=shin*rest[foot].rotation
+        let rel=bind*pose[foot].rotation.inverse*shin.inverse
+        let v=rel.act(Point(0,1,0)), degree=Float.pi/180
+        let pitch=atan2(v.z,v.y)/degree
+        let roll=asin(min(1,max(-1,v.x)))/degree
+        guard pitch>30 || pitch < -43 || abs(roll)>21 else {return}
+        func soften(_ x:Float,_ start:Float,_ width:Float)->Float {
+            x<start ? x : start+width*tanh((x-start)/width)
+        }
+        let a=(pitch<0 ? -soften(-pitch,43,8):soften(pitch,30,6))*degree
+        let b=roll<0 ? -soften(-roll,21,7)*degree:soften(roll,21,7)*degree
+        let target=Point(sin(b),cos(b)*cos(a),cos(b)*sin(a))
+        let turn=simd_quatf(from:target,to:unit(v))
+        pose[foot].rotation=simd_normalize(pose[foot].rotation*bind.inverse*turn*bind)
+    }
+
+    /// The original wide squat pulls the inseams into a horizontal sheet.
+    /// Keep the timing of the hip track and solve both knees over planted
+    /// feet. Rotating each segment from its bind frame preserves its length.
+    private func fitSquat(_ pose: inout [Transform]) {
+        let depth = 1-ease(0.35,0.715,pose[hips].position.y)
+        // Sit back over the heels before reaching the bottom. This caps
+        // forward shin lean without tilting the platform off the floor.
+        pose[hips].position += Point(0,0.006+0.042*depth,-0.134*depth)
+        let pelvis = pose[hips]
+        for (side,chain) in chains.enumerated() {
+            let thigh=chain[0], shin=chain[1], foot=chain[2]
+            let sign:Float = side == 0 ? 1 : -1
+            let hip = pelvis.position + pelvis.rotation.act(pose[thigh].position*pelvis.scale)
+            let ankle = Point(sign*0.051,0.065,-0.030)
+            let axis = unit(ankle-hip)
+            let distance = simd_distance(hip,ankle)
+            let a = simd_length(pose[shin].position*pelvis.scale)
+            let b = simd_length(pose[foot].position*pelvis.scale)
+            let along = (a*a-b*b+distance*distance)/(2*distance)
+            let pole = Point(sign*0.014,0,1)
+            let forward = unit(pole-axis*simd_dot(pole,axis))
+            let knee = hip + axis*along + forward*sqrt(max(0,a*a-along*along))
+            // Match the twist of thigh and shin in the same bend plane.
+            let across = unit(simd_cross(forward,axis))
+            let rest=character.rest
+            func rotation(_ bind:simd_quatf,_ end:Int,_ direction:Point) -> simd_quatf {
+                let down = unit(bind.act(rest[end].position))
+                func basis(_ down:Point,_ right:Point) -> simd_quatf {
+                    let front=unit(simd_cross(down,right))
+                    return simd_quatf(simd_float3x3(simd_cross(front,down),-down,front))
+                }
+                return basis(unit(direction),across)*basis(down,Point(1,0,0)).inverse*bind
+            }
+            let upperBind=rest[hips].rotation*rest[thigh].rotation
+            let lowerBind=upperBind*rest[shin].rotation
+            let upper=rotation(upperBind,shin,knee-hip)
+            let lower=rotation(lowerBind,foot,ankle-knee)
+            let flat=simd_quatf(angle:sign*0.045,axis:Point(0,1,0))
+            let shoe=flat*lowerBind*rest[foot].rotation
+            pose[thigh].rotation=pelvis.rotation.inverse*upper
+            pose[shin].rotation=upper.inverse*lower
+            pose[foot].rotation=lower.inverse*shoe
+        }
+    }
+}
+
+/// The source fingers are retargeted from several different hands. Work in
+/// bind-relative space, keeping all translations and lengths from the rig.
+/// Both hands use local +Y along the limb and +X to curl the long fingers.
+private struct ArmChain {
+    let upper, elbow, wrist: Int
+    let digits: [[Int]]
+    let forearmAxis, upperAxis: SIMD3<Float>
+
+    init?(_ side: String, indices: [String:Int], rest: [Transform]) {
+        let name = "mixamorig:" + side
+        guard let u = indices[name+"Arm"], let e = indices[name+"ForeArm"],
+              let w = indices[name+"Hand"] else { return nil }
+        upper=u; elbow=e; wrist=w
+        upperAxis=simd_normalize(rest[e].position)
+        forearmAxis=simd_normalize(rest[w].position)
+        digits=["Thumb","Index","Middle","Ring","Pinky"].map { finger in
+            (1...3).compactMap { indices[name+"Hand"+finger+String($0)] }
+        }
+    }
+
+    private static let degree = Float.pi / 180
+    /// Continuous at the boundary with unit slope, even during a slow hold.
+    private func soften(_ a:Float, _ start:Float, _ stop:Float) -> Float {
+        let width = stop-start
+        return a <= start ? a : start + width*tanh((a-start)/width)
+    }
+
+    private func limit(_ a:Float, _ start:Float, _ stop:Float) -> Float {
+        a < 0 ? -soften(-a,start,stop) : soften(a,start,stop)
+    }
+
+    private func roll(_ q:simd_quatf, around axis:SIMD3<Float>) -> Float {
+        let sign:Float = q.real < 0 ? -1 : 1
+        return 2 * atan2(sign*simd_dot(q.imag,axis),abs(q.real)) / Self.degree
+    }
+
+    // Decompose twist first. Clamping a quaternion's total angle would
+    // also change the direction of a supported hand as the palm turns.
+    private func bend(_ q:simd_quatf, around axis:SIMD3<Float>, from start:Float, to stop:Float) -> simd_quatf {
+        let direction=q.act(axis)
+        let cosine=simd_dot(direction,axis)
+        guard cosine < cos(start * Self.degree) else { return q }
+        let angle=acos(max(-1,cosine)) / Self.degree
+        let normal=simd_cross(axis,direction)
+        guard simd_length_squared(normal)>1e-10 else { return q }
+        let change=(soften(angle,start,stop)-angle)*Self.degree
+        return simd_normalize(simd_quatf(angle:change,axis:simd_normalize(normal))*q)
+    }
+
+    func fit(_ pose:inout [Transform], rest:[Transform]) {
+        // Pass excessive wrist roll to the forearm, then excessive forearm
+        // roll to the humerus. Equal and opposite turns about each segment
+        // leave joint positions and the world-space palm orientation intact.
+        let handBind=rest[wrist].rotation
+        let hand=pose[wrist].rotation * handBind.inverse
+        let r=roll(hand,around:forearmAxis)
+        if abs(r)>25 {
+            let turn=simd_quatf(angle:(r-limit(r,25,53))*Self.degree,axis:forearmAxis)
+            pose[elbow].rotation=simd_normalize(pose[elbow].rotation*turn)
+            pose[wrist].rotation=simd_normalize(turn.inverse*pose[wrist].rotation)
+        }
+        let spread=pose[wrist].rotation*handBind.inverse
+        if simd_dot(forearmAxis,spread.act(forearmAxis)) < cos(66*Self.degree) {
+            pose[wrist].rotation=bend(spread,around:forearmAxis,from:66,to:84)*handBind
+        }
+
+        let foreBind=rest[elbow].rotation
+        let fore=pose[elbow].rotation*foreBind.inverse
+        let twist=roll(fore,around:upperAxis)
+        if abs(twist)>44 {
+            let turn=simd_quatf(angle:(twist-limit(twist,44,74))*Self.degree,axis:upperAxis)
+            pose[upper].rotation=simd_normalize(pose[upper].rotation*turn)
+            pose[elbow].rotation=simd_normalize(turn.inverse*pose[elbow].rotation)
+        }
+        let flex=pose[elbow].rotation*foreBind.inverse
+        if simd_dot(upperAxis,flex.act(upperAxis)) < cos(135*Self.degree) {
+            pose[elbow].rotation=bend(flex,around:upperAxis,from:135,to:146)*foreBind
+        }
+
+        for (finger,joints) in digits.enumerated() where joints.count == 3 {
+            for (k,j) in joints.enumerated() {
+                let q=rest[j].rotation.inverse*pose[j].rotation
+                let sign:Float = q.real < 0 ? -1 : 1
+                let length=simd_length(q.imag)
+                guard length>0.10 else { continue }
+                var v=q.imag * (sign*2*atan2(length,abs(q.real))/(length*Self.degree))
+                let old=v
+                if finger == 0 {
+                    // Thumb opposition combines flexion, abduction and roll.
+                    v.y = k == 0 ? limit(v.y,38,58) : limit(v.y,12,22)
+                    let angle=simd_length(v)
+                    if angle>65 { v *= soften(angle,65,82)/angle }
+                } else {
+                    if k == 0 {
+                        v.x = v.x < 0 ? -soften(-v.x,26,42) : soften(v.x,64,83)
+                        v.y = limit(v.y,10,18)
+                        v.z = limit(v.z,25,34)
+                    } else {
+                        v.x = v.x < 0 ? -soften(-v.x,8,16) :
+                            (k == 1 ? soften(v.x,77,96) : soften(v.x,49,65))
+                        v.y = limit(v.y,7,12)
+                        v.z = limit(v.z,12,21)
+                    }
+                }
+                guard old != v else { continue }
+                let angle=simd_length(v)
+                pose[j].rotation=simd_normalize(rest[j].rotation*simd_quatf(angle:angle*Self.degree,axis:v/angle))
+            }
+        }
+    }
+}

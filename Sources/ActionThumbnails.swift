@@ -90,10 +90,11 @@ final class ActionThumbnails {
         requests[index].waiting.removeValue(forKey:token)?(nil)
         if requests[index].waiting.isEmpty { requests.remove(at:index) }
     }
-    func image(_ action: PetAction, _ subject: Subject) async -> NSImage? {
+    @MainActor func image(_ action: PetAction, _ subject: Subject) async -> NSImage? {
         let token = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(returning:nil); return }
                 request(action,subject,token:token) { continuation.resume(returning:$0) }
             }
         } onCancel: { [weak self] in
@@ -106,7 +107,7 @@ final class ActionThumbnails {
         rendering = next
         if stage == nil { stage = Stage(character:Character(sharing:source)) }
         let stage = stage!, file = Self.folder(in:directory,profile:next.subject.profile)
-            .appendingPathComponent(Self.fileName(next.action.rawValue)+"-"+next.subject.version+".png")
+            .appendingPathComponent(Self.fileName(next.action == .sit ? "SideSit-v2" : next.action.rawValue)+"-"+next.subject.version+".png")
         queue.async { [weak self] in
             let image = NSImage(contentsOf:file) ?? stage.render(next.action,next.subject).map { image -> NSImage in
                 Self.write(image,to:file,version:next.subject.version)

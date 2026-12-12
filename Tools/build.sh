@@ -171,6 +171,8 @@ fi
 # A clone of the cached folder: instant on APFS and independent of the cache afterwards.
 rm -rf "$CONTENTS/Resources"
 cp -cR "$RESOURCES" "$CONTENTS/Resources" 2>/dev/null || ditto "$RESOURCES" "$CONTENTS/Resources"
+ditto Resources/Clothing "$CONTENTS/Resources/Clothing"
+python3 Tools/bake_seated.py "$CONTENTS/Resources" --install
 cp Info.plist "$CONTENTS/"
 cp Brand/MisakaStatusTemplate.pdf PetIcon.icns 使用说明.txt "$CONTENTS/Resources/"
 cp Vendor/ufbx/LICENSE "$CONTENTS/Resources/ufbx-LICENSE.txt"

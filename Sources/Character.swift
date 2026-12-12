@@ -190,7 +190,7 @@ private struct ActionGaze {
         case "Agreeing","Bashful","Throwing_Dice","Crouch_Idle_02_Looking_Around","Cocky_Head_Turn","Cheering","VendingKick":
             // Keep the nod, glance or dip and lift its retargeted baseline.
             aimPitch=pitch+min(18,max(0,-pitch*0.75))
-        case "CoinToss","CoinFlick","CrossPeace","HairBrush":
+        case "CoinToss","CoinFlick","CrossPeace","HairBrush","SideSit":
             return // These hand-authored poses already use the level bind gaze.
         default:
             aimPitch=4*tanh((pitch+20)/15)
@@ -213,8 +213,13 @@ final class Character {
     private let tangents: [PoseTangent]
     let rest: [Transform]
     private(set) var face: PaintedFace?
-    private(set) var silhouette = PetSilhouette()
+    private var uniformSilhouette = PetSilhouette()
+    private var dressedSilhouette: PetSilhouette?
+    var silhouette: PetSilhouette { dressedSilhouette ?? uniformSilhouette }
+    private(set) var bodySkin: SCNSkinner?
     let eyes = SCNNode()
+    private(set) var secondary: [SCNNode] = []
+    var skinBones: [SCNNode] { bones+[eyes]+secondary }
     private let actionGaze:ActionGaze
     let head: SCNNode
     private var eyeBindInverse = matrix_identity_float4x4
@@ -289,6 +294,18 @@ final class Character {
             func col(_ i: Int) -> SIMD4<Float> { SIMD4(b.inverse[i],b.inverse[i+1],b.inverse[i+2],b.inverse[i+3]) }
             return NSValue(scnMatrix4:SCNMatrix4(simd_float4x4(columns:(col(0),col(4),col(8),col(12)))))
         }
+        var skinInverses = inverse+[inverse[headIndex]]
+        for guide in SecondaryBinding.guides {
+            guard let i = info.bones.firstIndex(where:{ $0.name == "mixamorig:"+guide.parent }) else {
+                throw PetError("缺少服饰骨骼 "+guide.parent)
+            }
+            let parentInverse = simd_float4x4(inverse[i].scnMatrix4Value)
+            let p = parentInverse*SIMD4(guide.pivot,1)
+            let node = SCNNode(); node.name = guide.name; node.simdPosition = SIMD3(p.x,p.y,p.z)
+            bones[i].addChildNode(node)
+            secondary.append(node)
+            skinInverses.append(NSValue(scnMatrix4:SCNMatrix4(node.simdTransform.inverse*parentInverse)))
+        }
         for mesh in info.meshes {
             let n = mesh.vertices
             let vertices = try bytes(mesh.name+".vertex"), triangles = try bytes(mesh.name+".tri")
@@ -299,8 +316,11 @@ final class Character {
                 SCNGeometrySource(data:data,semantic:kind,vectorCount:n,usesFloatComponents:floating,
                                   componentsPerVector:number,bytesPerComponent:byteSize,dataOffset:offset,dataStride:stride)
             }
-            let shaped = mesh.name=="character" ? try bytes("character.figure") : vertices
+            var shaped = mesh.name=="character" ? try bytes("character.figure") : vertices
             guard shaped.count==vertices.count else {throw PetError("角色比例网格不完整")}
+            if mesh.name == "character" {
+                BuiltinClothing.smoothArms(&shaped,indices:&ids,weights:&weights,names:info.bones.map(\.name))
+            }
             if mesh.name == "chair" { seatVertices = vertices }
             let sources = [source(shaped,.vertex,3,4,0,32),source(shaped,.normal,3,4,12,32),
                                                 source(vertices,.texcoord,2,4,24,32)]
@@ -308,8 +328,10 @@ final class Character {
                 weights = weights.withUnsafeBytes { Data(bytes: $0.baseAddress!, count: $0.count) }
                 ids = ids.withUnsafeBytes { Data(bytes: $0.baseAddress!, count: $0.count) }
                 bindEyes(vertices: vertices, weights: &weights, indices: &ids, head: headIndex, driver: bones.count)
+                try SecondaryBinding.paint(bytes("Clothing/secondary.weights"),vertices:shaped,weights:&weights,indices:&ids,
+                                           first:count+1,fringe:info.bones.firstIndex { $0.name=="Fringe_R" })
                 let decals = try PaintedFace(raw:vertices, shaped:shaped, triangles:triangles, weights:weights, boneIDs:ids,
-                                             bones:bones+[eyes], inverses:inverse+[inverse[headIndex]], resources:resources)
+                                             bones:skinBones, inverses:skinInverses, resources:resources)
                 root.addChildNode(decals.root)
                 face = decals
             }
@@ -325,6 +347,11 @@ final class Character {
                 mat.diffuse.contentsTransform=SCNMatrix4MakeScale(1,-1,1)
                 mat.diffuse.wrapS = .repeat; mat.diffuse.wrapT = .repeat
                 mat.diffuse.mipFilter = .linear
+                let grain = resources.appendingPathComponent("Clothing/uniform-weave.png")
+                mat.multiply.contents = NSImage(contentsOf:grain)
+                mat.multiply.contentsTransform = mat.diffuse.contentsTransform
+                mat.multiply.wrapS = .repeat; mat.multiply.wrapT = .repeat
+                mat.multiply.mipFilter = .linear
                 textureURL = resources.appendingPathComponent("uniform.jpg")
                 bodyMaterial = mat
             } else if mesh.name == "chair" {
@@ -345,18 +372,19 @@ final class Character {
             let geometry = SCNGeometry(sources:sources,elements:elements)
             geometry.materials = materials
             if mesh.name == "character" { bodySource = geometry }
-            silhouette.addMesh(vertices:shaped,triangles:silhouetteTriangles,weights:weights,indices:ids,
-                               inverses:(inverse+[inverse[headIndex]]).map { simd_float4x4($0.scnMatrix4Value) })
+            uniformSilhouette.addMesh(vertices:shaped,triangles:silhouetteTriangles,weights:weights,indices:ids,
+                               inverses:skinInverses.map { simd_float4x4($0.scnMatrix4Value) })
             let node = SCNNode(geometry:geometry)
             node.name = mesh.name
-            node.skinner = SCNSkinner(baseGeometry:geometry,bones:bones + [eyes],boneInverseBindTransforms:inverse + [inverse[headIndex]],
+            node.skinner = SCNSkinner(baseGeometry:geometry,bones:skinBones,boneInverseBindTransforms:skinInverses,
                 boneWeights:source(weights,.boneWeights,4,4,0,16),boneIndices:source(ids,.boneIndices,4,2,0,8,false))
+            if mesh.name == "character" { bodySkin = node.skinner }
             root.addChildNode(node)
         }
     }
     // Geometry and motion arrays are immutable. Each view owns its pose and skin bindings.
     init(sharing source:Character) {
-        silhouette=source.silhouette
+        uniformSilhouette=source.uniformSilhouette
         info=source.info; clips=source.clips; frames=source.frames; tangents=source.tangents
         rest=source.rest; spineIndex=source.spineIndex; actionGaze=source.actionGaze
         seatVertices=source.seatVertices
@@ -367,30 +395,60 @@ final class Character {
             (joint.parent < 0 ? root : bones[joint.parent]).addChildNode(bones[index])
         }
         head.addChildNode(eyes)
+        for (guide,original) in zip(SecondaryBinding.guides,source.secondary) {
+            let node = SCNNode(); node.name = guide.name; node.simdPosition = original.simdPosition
+            bones.first { $0.name == "mixamorig:"+guide.parent }?.addChildNode(node)
+            secondary.append(node)
+        }
         eyeBindInverse=source.eyeBindInverse
         if let original = source.face {
-            let decals = PaintedFace(sharing:original,bones:bones+[eyes])
+            let decals = PaintedFace(sharing:original,bones:skinBones)
             root.addChildNode(decals.root)
             face = decals
         }
         apply(rest)
         for mesh in source.root.childNodes where mesh.name != "garment" {
-            guard let skin=mesh.skinner, let geometry=mesh.name=="character" ? source.bodySource ?? skin.baseGeometry : skin.baseGeometry else {continue}
+            guard let skin=mesh.name=="character" ? source.bodySkin : mesh.skinner, let geometry=mesh.name=="character" ? source.bodySource ?? skin.baseGeometry : skin.baseGeometry else {continue}
             let node=SCNNode(geometry:geometry)
             node.name=mesh.name
-            node.skinner=SCNSkinner(baseGeometry:geometry,bones:bones+[eyes],
+            node.skinner=SCNSkinner(baseGeometry:geometry,bones:skinBones,
                 boneInverseBindTransforms:skin.boneInverseBindTransforms,
                 boneWeights:skin.boneWeights,boneIndices:skin.boneIndices)
+            if mesh.name == "character" { bodySkin = node.skinner }
             root.addChildNode(node)
         }
     }
     var bodyNode: SCNNode? { root.childNode(withName:"character",recursively:false) }
     var bodyGeometry: SCNGeometry? { bodySource }
-    /// Views share the body geometry, so an outfit goes on a new geometry over the same vertex data:
-    /// its own materials, minus the triangles garments cover, and minus the skirt lining when the skirt is replaced.
-    func dress(_ texture: OutfitTexture?, hidden: IndexSet = [], hidesLining: Bool = false) {
-        guard let node = bodyNode, let skin = node.skinner, let original = bodySource, let body = bodyMaterial,
+    // Motion clips keep their original joint indices. Only the uniform needs the
+    // skirt leaves in the live scene graph, parented to the hips, spine and legs.
+    private lazy var skirtLeaves = bones.indices.filter {
+        GarmentFitter.isSkirtBone(bones[$0].name) && bones[$0].childNodes.isEmpty
+    }
+    /// Keep the source mesh unmodified for switching outfits and creating previews.
+    func dress(_ texture: OutfitTexture?, hidden: IndexSet = [], hidesLining: Bool = false,
+               separated: GarmentFit? = nil, silhouette: PetSilhouette? = nil) {
+        guard let node = bodyNode, let skin = bodySkin, let original = bodySource, let body = bodyMaterial,
               !original.elements.isEmpty else { return }
+        for i in skirtLeaves {
+            if separated != nil {
+                bones[i].removeFromParentNode()
+            } else if bones[i].parent == nil {
+                let parent = info.bones[i].parent
+                (parent < 0 ? root : bones[parent]).addChildNode(bones[i])
+            }
+        }
+        dressedSilhouette = silhouette
+        if let separated {
+            let fitted = separated.makeNode(bones:skin.bones,inverses:skin.boneInverseBindTransforms ?? [],compact:true) {
+                // Painted layers use the original body atlas. The turned
+                // knit rib has its own UVs, independent of that atlas.
+                $0.material.name == "vestRib" ? $0.material : OutfitPainter.dress($0.material,with:texture)
+            }
+            node.geometry = fitted.geometry
+            node.skinner = fitted.skinner
+            return
+        }
         var elements = original.elements, materials = original.materials
         materials[0] = OutfitPainter.dress(body,with:texture)
         if !hidden.isEmpty { elements[0] = MeshReader.element(elements[0],removing:hidden) }
@@ -529,7 +587,7 @@ final class Character {
         }
     }()
 
-    func clearHangingHands() {
+    func clearHangingHands(seat: Float, strength: Float = 1) {
         let hips = actionGaze.chain[0]
         let pelvis = bones[hips]
         let heading = pelvis.simdWorldOrientation * rest[hips].rotation.inverse
@@ -544,6 +602,22 @@ final class Character {
             return t*t*(3-2*t)
         }
         for (side, arm, elbow, wrist, handPoints, thigh, knee) in skirtArms {
+            // The left hand lands on top of the other hand. Lift the
+            // forearm over the approaching knee in both directions,
+            // using the seat track so interruptions reverse the same arc.
+            if side > 0, seat > 0.0001, seat < 1 {
+                let forearm = bones[elbow]
+                let reach = bones[wrist].simdWorldPosition - forearm.simdWorldPosition
+                let axis = simd_cross(reach,root.simdWorldOrientation.act(SIMD3<Float>(0,1,0)))
+                let length = simd_length(axis)
+                if length > 1e-6 {
+                    let arc = 0.62 * (4*seat*(1-seat)) * min(1,length/0.065)
+                    let turn = simd_quatf(angle:arc,axis:axis/length)
+                    forearm.simdWorldOrientation = turn * forearm.simdWorldOrientation
+                    lastPose[elbow].rotation = forearm.simdOrientation
+                }
+            }
+            guard strength > 0 else { continue }
             let hand = position(wrist)
             let drop = position(elbow).y-hand.y
             // Fade out as the hand lifts toward the waist or reaches across the body.
@@ -556,11 +630,11 @@ final class Character {
                 let p = position(i)
                 let besideHem = fade((p.y+0.166)/0.034) * fade((-0.021-p.y)/0.024)
                 // Model-space envelope of the fitted skirt, widening toward the hem.
-                let hem = 0.114 + (0.035+0.115*spread)*min(0.14,max(0,-p.y))
+                let hem = dressedSilhouette == nil ? 0.114 + (0.035+0.115*spread)*min(0.14,max(0,-p.y)) : 0.094 + 0.014*spread
                 shift = max(shift,(hem+0.013-side*p.x)*besideHem)
             }
             guard shift > 0 else { continue }
-            let turn = simd_quatf(angle:side*min(0.24,shift/max(0.16,position(arm).y-hand.y))*hanging,
+            let turn = simd_quatf(angle:side*min(0.24,shift/max(0.16,position(arm).y-hand.y))*hanging*strength,
                                   axis:heading.act(SIMD3(0,0,1)))
             let upper = bones[arm]
             upper.simdWorldOrientation = turn * upper.simdWorldOrientation
@@ -619,6 +693,14 @@ final class Character {
 
 final class Player {
     let character: Character
+    var wardrobePose: WardrobePose? {
+        didSet {
+            // The studio can switch outfits without restarting the clip.
+            guard let action, length>0 else { return }
+            sample(action,0,into:&first)
+            sample(action,character.duration(action),into:&last)
+        }
+    }
     private(set) var action: PetAction?
     private(set) var repeating=false
     private(set) var isDancing = false
@@ -627,7 +709,13 @@ final class Player {
     private var first: [Transform], last: [Transform], breathPose: [Transform]
     private let standing: [Transform]
     var keepsHandsClear = true
+    // Dressed clip samples already contain the hanging-hand clearance.
+    // Ease the procedural pass out of an incoming clip and back into idle.
+    private var idleClearance: Float = 1
+    private var initialClearance: Float = 1
     private let leftArmChain: [Int]
+    private let supportChain: [Int]
+    let seatIndex: Int?
     private var releasingWaist = false
     private var loopBlendDuration=0.0
     var entryDuration: Double { enter }
@@ -646,6 +734,14 @@ final class Player {
             joint = character.info.bones[joint].parent
         }
         leftArmChain = chain.reversed()
+        seatIndex = character.info.bones.firstIndex { $0.name == "Seat_Prop" }
+        chain.removeAll()
+        joint = character.info.bones.firstIndex { $0.name == "mixamorig:RightFoot" } ?? -1
+        while joint >= 0 {
+            chain.append(joint)
+            joint = character.info.bones[joint].parent
+        }
+        supportChain = chain
         applyPose()
     }
     func idle(_ time:Double)->[Transform] {
@@ -665,13 +761,47 @@ final class Player {
         let t=Float(min(1,max(0,amount)))
         let v=t*t*(3-2*t)
         for i in pose.indices { pose[i]=a[i].blended(b[i],v) }
+        // A straight pelvis interpolation sinks the planted foot through
+        // the floor as the knee folds. Only correct blends involving the chair.
+        guard let seatIndex, let root = supportChain.last,
+              abs(a[seatIndex].scale.x-b[seatIndex].scale.x)>0.001 else { return }
+        func ankle(_ frame:[Transform]) -> Float {
+            var p = SIMD3<Float>.zero
+            for i in supportChain {
+                let joint = frame[i]
+                p = joint.position + joint.rotation.act(joint.scale*p)
+            }
+            return p.y
+        }
+        let expected = min(0.0653,ankle(a)*(1-v)+ankle(b)*v)
+        let lift = max(0,expected-ankle(pose))
+        pose[root].position.y += lift
     }
     private func applyPose() {
-        character.apply(pose)
-        if keepsHandsClear { character.clearHangingHands() }
+        // Show the chair at full size before the body reaches it. Keep the
+        // original blend in pose for clothing and interrupted transitions.
+        if let i = seatIndex, pose[i].scale.x > 0.0001, pose[i].scale.x < 1 {
+            let track = pose[i]
+            let t = track.scale.x
+            let size = 1-(1-t)*(1-t)*(1-t)*(1-t)
+            pose[i].scale *= size/t
+            pose[i].position.z -= 0.024*(size-t)
+            character.apply(pose)
+            pose[i] = track
+        } else {
+            character.apply(pose)
+        }
+        if keepsHandsClear {
+            let seat = seatIndex.map { pose[$0].scale.x } ?? 0
+            let strength = wardrobePose == nil ? 1 : idleClearance
+            if strength > 0 || (seat > 0.0001 && seat < 1) {
+                character.clearHangingHands(seat:seat,strength:strength)
+            }
+        }
     }
     func resetToIdle(at time:Double) {
         action=nil
+        idleClearance=1
         clipTime=nil
         repeating=false
         isDancing=false
@@ -684,6 +814,7 @@ final class Player {
         repeating=false
         guard action != nil else{return}
         // Blend directly from the visible pose, even in the middle of a loop.
+        initialClearance=idleClearance
         last=pose;start=time;enter=0;length=0;leave=0.32
     }
     func play(_ next: PetAction, at time:Double, repeating:Bool=false) {
@@ -711,12 +842,19 @@ final class Player {
         }
         isDancing=false
     }
+    // Fit the sampled endpoints too, so interrupted clips and loops blend
+    // out of the same leg positions that were shown on screen.
+    private func sample(_ action: PetAction, _ time: Double, into frame: inout [Transform]) {
+        character.sample(action,time,into:&frame)
+        wardrobePose?.fit(&frame,action:action,time:time)
+    }
     private func begin(_ next: PetAction, at time:Double, repeating:Bool, dance:Bool=false) -> Bool {
         do {try character.prepare(next)} catch {NSLog("%@",error.localizedDescription);return false}
         self.repeating=repeating
+        initialClearance=idleClearance
         from=pose
-        character.sample(next,0,into:&first)
-        character.sample(next,character.duration(next),into:&last)
+        sample(next,0,into:&first)
+        sample(next,character.duration(next),into:&last)
         let riseFirst = action == .sit && next != .sit && time-start < enter+length+leave*0.6
         let reseat=action == .sit && next == .sit
         releasingWaist = (action == .coinToss || action == .peace) && next.rawValue == "Waving"
@@ -740,11 +878,13 @@ final class Player {
     }
     func tick(_ time:Double) {
         clipTime=nil
-        guard let a=action else { breathe(time,into:&pose); applyPose(); return }
+        guard let a=action else { idleClearance=1; breathe(time,into:&pose); applyPose(); return }
+        idleClearance=0
         breathe(time,into:&breathPose)
         let t=max(0,time-start)
         if t < enter {
             let k=t/enter
+            idleClearance=initialClearance*(1-simd_smoothstep(Float(0),1,Float(k)))
             blend(from,first,k)
             if releasingWaist, let arm = leftArmChain.last {
                 // The left hand takes an outward arc as it leaves the waist.
@@ -757,13 +897,13 @@ final class Player {
             let duration=character.duration(a)
             let seam=loopBlendDuration
             let phase=(t-enter).truncatingRemainder(dividingBy:duration+seam)
-            if phase<duration || seam==0 {clipTime=phase;character.sample(a,phase,into:&pose)}
+            if phase<duration || seam==0 {clipTime=phase;sample(a,phase,into:&pose)}
             else {blend(last,first,(phase-duration)/seam)}
         } else if t<enter+length {
             let motion=t-enter
             let local=a == .run ? motion.truncatingRemainder(dividingBy:character.duration(a)) : motion
             clipTime=local
-            character.sample(a,local,into:&pose)
+            sample(a,local,into:&pose)
         } else if isDancing {
             // Start the next clip from the final dance pose without an idle transition.
             pose=last
@@ -771,8 +911,10 @@ final class Player {
             if !isDancing {start=time;enter=0;length=0}
         } else if t<enter+length+leave {
             let k=(t-enter-length)/leave
+            let start:Float = length == 0 ? initialClearance : 0
+            idleClearance=start+(1-start)*simd_smoothstep(Float(0),1,Float(k))
             blend(last,breathPose,k)
-        } else { action=nil;pose=breathPose }
+        } else { action=nil;idleClearance=1;pose=breathPose }
         applyPose()
     }
 }

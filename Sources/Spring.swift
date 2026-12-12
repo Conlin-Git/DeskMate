@@ -14,6 +14,18 @@ final class SpringRig {
         static let other = Settings(stiffness:5,drag:0.45,gravity:0,maxAngle:28*Float.pi/180)
         static func of(_ name: String) -> Settings {
             let n = name.lowercased()
+            if n == "shirthem" { return Settings(stiffness:9,drag:0.55,gravity:0,maxAngle:7 * .pi/180) }
+            if n == "hairback" || n.hasPrefix("hairside_") {
+                return Settings(stiffness:6,drag:0.52,gravity:0,maxAngle:16 * .pi/180)
+            }
+            // Each link inherits the rotation above it. Use a tighter limit near the waistband.
+            let components = n.split(separator:"_")
+            if components.count == 3, components[0] == "skirt",
+               let panel = Int(components[1]), (1...8).contains(panel),
+               let link = Int(components[2]), (1...3).contains(link) {
+                return Settings(stiffness:9-Float(link),drag:0.60,gravity:0,
+                                maxAngle:Float(link*3) * .pi/180)
+            }
             if n.contains("skirt") { return .skirt }
             if ["hair","fringe","bang","ponytail","tail","braid"].contains(where: n.contains) { return .hair }
             return .other
@@ -40,22 +52,27 @@ final class SpringRig {
     var names: [String] { joints.map(\.name) }
 
     /// `animated` gives a bone's local rotation as the animation sets it this frame.
-    init?(bones: [SCNNode], inverseBinds: [simd_float4x4], surfaces: [SkinnedSurface], animated: @escaping (Int) -> simd_quatf?) {
+    init?(bones: [SCNNode], inverseBinds: [simd_float4x4], surfaces: [SkinnedSurface], garments: [GarmentFit] = [], includeSkirt: Bool = true, animated: @escaping (Int) -> simd_quatf?) {
         self.animated = animated
         let names = bones.map { $0.name ?? "" }
         // Weighted centre and the farthest carried points (the hem, the hair ends) of every secondary bone.
         var sums = [Int:(SIMD3<Float>,Float)](), points = [Int:[(SIMD3<Float>,Float)]]()
-        for s in surfaces {
-            for v in s.positions.indices { for k in 0..<4 where s.weights[v][k] > 0 {
-                let b = Int(s.joints[v][k])
-                guard b < names.count, !names[b].isEmpty, !GarmentFitter.isBodyBone(names[b]),
+        func collect(_ positions: [SIMD3<Float>], _ joints: [SIMD4<UInt16>], _ weights: [SIMD4<Float>]) {
+            guard positions.count == joints.count, positions.count == weights.count else { return }
+            for v in positions.indices { for k in 0..<4 where weights[v][k] > 0 {
+                let b = Int(joints[v][k])
+                guard b < names.count, includeSkirt || !GarmentFitter.isSkirtBone(names[b]), !names[b].isEmpty, !GarmentFitter.isBodyBone(names[b]),
                       !names[b].lowercased().contains("prop") else { continue }
-                let w = s.weights[v][k]
+                let w = weights[v][k]
                 let old = sums[b] ?? (.zero,0)
-                sums[b] = (old.0+s.positions[v]*w,old.1+w)
-                if w >= 0.5 { points[b,default:[]].append((s.positions[v],w)) }
+                sums[b] = (old.0+positions[v]*w,old.1+w)
+                if w >= 0.5 { points[b,default:[]].append((positions[v],w)) }
             } }
         }
+        for s in surfaces { collect(s.positions,s.joints,s.weights) }
+        // Removable clothing may be the only mesh weighted to a chain.
+        // Only the base surfaces define the collision radii below.
+        for g in garments where g.weightSource != .transferred { collect(g.positions,g.joints,g.weights) }
         var built = [Joint]()
         for (b,(sum,total)) in sums where total > 1 && b < inverseBinds.count {
             let m = inverseBinds[b], centre = sum/total
@@ -135,6 +152,12 @@ final class SpringRig {
     private(set) var extraDepth: Float = 0
 
     func reset() { lastTime = nil; for i in joints.indices { joints[i].ready = false } }
+
+    func restorePose() {
+        for j in joints {
+            if let rotation = animated(j.index) { j.node.simdOrientation = rotation }
+        }
+    }
 
     func update(_ time: Double) {
         let elapsed = lastTime.map { time-$0 } ?? 0

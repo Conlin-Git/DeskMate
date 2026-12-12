@@ -256,18 +256,27 @@ private struct TriangleGrid {
     let triangles: [UInt32]
     let cell: Float
     private var cells: [SIMD3<Int32>:[Int32]] = [:]
+    private var lowBound = SIMD3<Float>(repeating:.infinity)
+    private var highBound = SIMD3<Float>(repeating:-.infinity)
 
     init(positions: [SIMD3<Float>], triangles: [UInt32], include: (Int) -> Bool, cell: Float) {
         self.positions = positions; self.triangles = triangles; self.cell = cell
         for t in 0..<triangles.count/3 where include(t) {
             let a = positions[Int(triangles[t*3])], b = positions[Int(triangles[t*3+1])], c = positions[Int(triangles[t*3+2])]
-            let low = key(simd_min(a,simd_min(b,c))), high = key(simd_max(a,simd_max(b,c)))
+            let lo = simd_min(a,simd_min(b,c)), hi = simd_max(a,simd_max(b,c))
+            lowBound = simd_min(lowBound,lo)
+            highBound = simd_max(highBound,hi)
+            let low = key(lo), high = key(hi)
             for x in low.x...high.x { for y in low.y...high.y { for z in low.z...high.z {
                 cells[SIMD3(x,y,z),default:[]].append(Int32(t))
             } } }
         }
     }
     var isEmpty: Bool { cells.isEmpty }
+    func distanceSquared(to p: SIMD3<Float>) -> Float {
+        if isEmpty { return .infinity }
+        return simd_distance_squared(p,simd_clamp(p,lowBound,highBound))
+    }
     private func key(_ p: SIMD3<Float>) -> SIMD3<Int32> { SIMD3(Int32(floor(p.x/cell)),Int32(floor(p.y/cell)),Int32(floor(p.z/cell))) }
 
     /// Closest point within the radius: triangle, barycentric weights, the point and its distance.
@@ -295,6 +304,7 @@ private struct TriangleGrid {
     }
     /// The first triangle a ray from `origin` along the unit `direction` meets within `length`, with barycentric weights.
     func hit(_ origin: SIMD3<Float>, _ direction: SIMD3<Float>, within length: Float) -> (triangle: Int, bary: SIMD3<Float>)? {
+        guard distanceSquared(to:origin) <= length*length + 1e-8 else { return nil }
         var seen = Set<Int32>()
         var best: (Int,SIMD3<Float>,Float)?
         let steps = Int(ceil(length/(cell*0.5)))
@@ -382,7 +392,7 @@ enum GarmentFitter {
     static func isSkirtBone(_ name: String?) -> Bool { name?.lowercased().contains("skirt") ?? false }
 
     /// Fits the mesh to the bodies, which share one bone list (`boneNames`) and its bind transforms.
-    private static let humanoid = Set((ImportedModel.roles+["HeadTop_End","LeftToe_End","RightToe_End"]).map { ImportedModel.canonical($0) })
+    private static let humanoid = Set((ImportedModel.roles+["HeadTop_End","LeftToe_End","RightToe_End"]+ImportedModel.hingeRoles.map { "Volume_"+$0 }).map { ImportedModel.canonical($0) })
     /// Skeleton bones a garment may follow: the humanoid body, fingers included.
     static func isBodyBone(_ name: String) -> Bool {
         let n = ImportedModel.canonical(name)
@@ -459,8 +469,17 @@ enum GarmentFitter {
 
         func nearest(_ grids: [TriangleGrid], _ p: SIMD3<Float>, _ radius: Float) -> (Int,Int,SIMD3<Float>,SIMD3<Float>,Float)? {
             var best: (Int,Int,SIMD3<Float>,SIMD3<Float>,Float)?
-            for (b,g) in grids.enumerated() where !g.isEmpty {
-                if let hit = g.nearest(p,within:min(radius,best?.4 ?? radius)), hit.distance < (best?.4 ?? .infinity) {
+            // Start from the closest material region. A shoe or a hair section can otherwise
+            // exhaust the search radius for every vertex of a separate waistband.
+            let nearby = grids.indices.compactMap { i -> (Int,Float)? in
+                let d = grids[i].distanceSquared(to:p)
+                return d <= radius*radius + 1e-8 ? (i,d) : nil
+            }.sorted { $0.1 < $1.1 }
+            for (b,d) in nearby {
+                let limit = best?.4 ?? radius
+                if d > limit*limit + 1e-8 { break }
+                if let hit = grids[b].nearest(p,within:limit),
+                   hit.distance < (best?.4 ?? .infinity) || (hit.distance == best?.4 && b < (best?.0 ?? Int.max)) {
                     best = (b,hit.triangle,hit.bary,hit.point,hit.distance)
                 }
             }
@@ -692,7 +711,7 @@ enum GarmentFitter {
 
 extension GarmentFit {
     /// A skinned node driven by the body's own bones.
-    func makeNode(bones: [SCNNode], inverses: [NSValue], material: (GarmentMesh.Part) -> SCNMaterial) -> SCNNode {
+    func makeNode(bones: [SCNNode], inverses: [NSValue], compact: Bool = false, material: (GarmentMesh.Part) -> SCNMaterial) -> SCNNode {
         var vertex = [Float](); vertex.reserveCapacity(positions.count*8)
         for i in positions.indices {
             vertex += [positions[i].x,positions[i].y,positions[i].z,normals[i].x,normals[i].y,normals[i].z,uvs[i].x,uvs[i].y]
@@ -712,9 +731,27 @@ extension GarmentFit {
         geometry.materials = parts.map(material)
         let node = SCNNode(geometry:geometry)
         node.name = "garment"
-        node.skinner = SCNSkinner(baseGeometry:geometry,bones:bones,boneInverseBindTransforms:inverses,
+        var palette = Array(bones.indices), indices = joints
+        if compact {
+            palette = []
+            var local = [UInt16](repeating:.max,count:bones.count)
+            for v in indices.indices {
+                for k in 0..<4 {
+                    guard weights[v][k] > 0 else { indices[v][k] = 0; continue }
+                    let joint = Int(joints[v][k])
+                    if local[joint] == .max {
+                        local[joint] = UInt16(palette.count)
+                        palette.append(joint)
+                    }
+                    indices[v][k] = local[joint]
+                }
+            }
+        }
+        let binds = inverses.count == bones.count ? palette.map { inverses[$0] } : nil
+        node.skinner = SCNSkinner(baseGeometry:geometry,bones:palette.map { bones[$0] },
+                                  boneInverseBindTransforms:binds,
                                   boneWeights:source(weights.withUnsafeBytes { Data($0) },.boneWeights,4,4,0,16),
-                                  boneIndices:source(joints.withUnsafeBytes { Data($0) },.boneIndices,4,2,0,8,false))
+                                  boneIndices:source(indices.withUnsafeBytes { Data($0) },.boneIndices,4,2,0,8,false))
         return node
     }
 }
@@ -753,7 +790,7 @@ final class GarmentLibrary {
     private var looks: [String:[ObjectIdentifier:SCNMaterial]] = [:]
     private var prints: [String:String] = [:]
     /// Bump when fitting changes, so fits cached on disk by an older version are recomputed.
-    static let fitVersion = 1
+    static let fitVersion = 2
     static let cacheFolder = "fit-cache"
     /// Fits kept per garment: one per body and setting most recently used.
     static let cachedFits = 4
@@ -795,6 +832,11 @@ final class GarmentLibrary {
     }
     /// Fitting the first time takes a moment; afterwards the result loads from the garment's folder.
     func fit(_ item: WardrobeItem, on body: GarmentBody) -> GarmentFit? {
+        if item.isBuiltin {
+            return cached(\.fits,body.key+"|"+item.fitKey) {
+                BuiltinClothing.fit(item,on:body)
+            }
+        }
         guard let mesh = cached(\.meshes,item.id+"|"+(item.spec.mesh ?? ""), { try? GarmentMesh.load(item) }),
               let bodies = bodySurfaces(body) else { return nil }
         return cached(\.fits,body.key+"|"+item.fitKey) {
@@ -813,6 +855,7 @@ final class GarmentLibrary {
     /// The fitted garment with its surface materials: shaded like the body, tinted and textured as set.
     func dressed(_ item: WardrobeItem, on body: GarmentBody) -> Dressed? {
         guard let fit = fit(item,on:body) else { NSLog("无法套上服装 %@",item.spec.name); return nil }
+        if item.isBuiltin { return Dressed(item:item.id,fit:fit,materials:[:]) }
         let materials = cached(\.looks,body.key+"|"+item.fitKey+"|"+item.lookKey) {
             var out = [ObjectIdentifier:SCNMaterial]()
             for part in fit.parts {

@@ -7,6 +7,9 @@ final class Studio:ObservableObject {
     let library:Library
     private let character:Character
     @Published private(set) var preview:PetView?
+    // The editing surface starts in the source uniform. Mount its Metal
+    // layer only once the selected character's first outfit is attached.
+    @Published private(set) var presentedPreview:PetView?
     @Published private(set) var loading=false
     private var selection=UUID()
     @Published private var profile:Profile
@@ -45,11 +48,19 @@ final class Studio:ObservableObject {
         view.preview=true
         view.onCamera={ [weak self] yaw in self?.previewYaw=yaw }
         view.onAction={ [weak self] a in self?.play(a.rawValue) }
-        view.onDressed={ [weak self,weak view] in self?.garmentStatus=view?.garmentStatus ?? [:] }
+        view.onDressed={ [weak self,weak view] in
+            guard let self,let view,self.preview === view,view.outfitSettled else {return}
+            self.garmentStatus=view.garmentStatus
+            if self.presentedPreview == nil {self.presentedPreview=view}
+        }
         preview=view
         choose(draft)
     }
     private func display(_ profile:Profile,model:ImportedModel?) {
+        // Ordinary edits leave the last complete outfit on screen. A new
+        // character has no complete outfit until its own dress job finishes.
+        presentedPreview=nil
+        garmentStatus=[:]
         preview?.show(model,profile:profile)
         draft=profile;loading=false
         wardrobe=library.wardrobe(profile.id)
@@ -62,6 +73,14 @@ final class Studio:ObservableObject {
         var outfit=draft.outfit ?? Outfit()
         outfit.worn[slot.rawValue]=id
         draft.outfit=outfit
+        dressPreview()
+    }
+    func wearDenimSet() {
+        guard draft.id == "original" else { return }
+        var outfit = draft.outfit ?? Outfit()
+        for item in BuiltinClothing.denimSet { outfit.worn[item.spec.slot.rawValue] = item.id }
+        outfit.worn[WardrobeSlot.legwear.rawValue] = nil
+        draft.outfit = outfit
         dressPreview()
     }
     func wearing(_ id:String)->Bool {draft.outfit?.accessories.contains(id) ?? false}
@@ -168,7 +187,7 @@ final class Studio:ObservableObject {
                 case .success(let model):self.display(profile,model:model)
                 case .failure(let error):
                     self.loading=false
-                    if self.preview?.imported==nil {self.display(.original,model:nil)}
+                    if self.preview?.imported==nil {self.display(self.library.profile("original"),model:nil)}
                     self.library.error=error.localizedDescription
                 }
             }
@@ -289,7 +308,14 @@ struct SettingsView:View {
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel("角色操作").help("导入、映射或移除角色")
             }
-            PreviewSurface(surface:preview).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:14))
+            ZStack {
+                RoundedRectangle(cornerRadius:14).fill(Color(nsColor:.controlBackgroundColor))
+                if let surface=studio.presentedPreview {
+                    PreviewSurface(surface:surface)
+                } else if !studio.loading {
+                    ProgressView().controlSize(.small).accessibilityLabel("正在准备服装")
+                }
+            }
             Text(preview.animated ? "点动作即可预览 · 滚轮或触控板横滑旋转" : "当前为静态展示。播放动作需要已蒙皮的人形骨架和完整映射。")
                 .font(.caption).foregroundStyle(.secondary)
         }
