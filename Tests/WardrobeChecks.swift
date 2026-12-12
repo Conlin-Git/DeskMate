@@ -93,23 +93,25 @@ func checkWardrobe(_ view: PetView, library: Library, scratch: URL) throws {
           let normal = cgImage(material.normal.contents), let shine = cgImage(material.specular.contents) else {
         throw PetError("验证失败 · 后台绘制完成后换上服装贴图")
     }
-    try check(diffuse.width == 4096 && normal.width == OutfitPainter.detailWidth && shine.width == normal.width,"颜色贴图保持原分辨率，细节贴图限宽")
+    let W = OutfitPainter.image(character.textureURL!)!.width
+    func px(_ n: Int) -> Int { n*W/4096 }
+    try check(diffuse.width == W && normal.width == OutfitPainter.detailWidth && shine.width == normal.width,"颜色贴图保持原分辨率，细节贴图限宽")
     try check(body(other)?.diffuse.contents is NSImage,"预览换装不影响另一个视图")
     let base = rgba(OutfitPainter.image(character.textureURL!)!), painted = rgba(diffuse)
     // The red square sits at rows 32...96 from the top; the mask covers the lower half.
-    let square = (64*4096/256*4096+64*4096/256)*4
+    let square = (64*W/256*W+64*W/256)*4
     try check(painted[square] > 240 && painted[square+1] < 15 && painted[square+2] < 15,"贴图层画到 UV 对应位置")
     var recoloured = 0, outside = 0
-    for row in stride(from:2100,to:4096,by:97) { for col in stride(from:0,to:4096,by:89) {
-        let i = (row*4096+col)*4
+    for row in stride(from:px(2100),to:W,by:97) { for col in stride(from:0,to:W,by:89) {
+        let i = (row*W+col)*4
         let r = Int(base[i]), g = Int(base[i+1]), b = Int(base[i+2])
         guard max(r,g,b)-min(r,g,b) > 40 || r+g+b > 300 else { continue }
         if painted[i+2] > painted[i] { recoloured += 1 }
     } }
-    for row in stride(from:200,to:1900,by:97) { for col in stride(from:300,to:4096,by:89) {
+    for row in stride(from:px(200),to:px(1900),by:97) { for col in stride(from:px(300),to:W,by:89) {
         // Skip the overlay square at rows and columns 512...1536.
-        if (480...1570).contains(row) && (480...1570).contains(col) { continue }
-        let i = (row*4096+col)*4
+        if (px(480)...px(1570)).contains(row) && (px(480)...px(1570)).contains(col) { continue }
+        let i = (row*W+col)*4
         if painted[i] != base[i] || painted[i+2] != base[i+2] { outside += 1 }
     } }
     try check(recoloured > 20,"遮罩区域改成蓝色")
@@ -128,7 +130,7 @@ func checkWardrobe(_ view: PetView, library: Library, scratch: URL) throws {
     try check(tilted(stride(from:1100,to:2048,by:41)) > 100 && tilted(stride(from:0,to:1000,by:41)) == 0,"面料法线只出现在遮罩区域")
 
     let template = view.uvTemplate(part:nil)
-    try check(template?.width == 4096 && template?.height == 4096,"导出与原贴图同尺寸的 UV 模板")
+    try check(template?.width == W && template?.height == W,"导出与原贴图同尺寸的 UV 模板")
 
     view.dress(Outfit(),items:items)
     try check(head.childNodes.allSatisfy { $0.name != "accessory" },"取消饰品后从骨骼移除")

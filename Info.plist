@@ -46,7 +46,7 @@
 	<key>SUAutomaticallyUpdate</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>
-	<false/>
+	<true/>
 	<key>SUFeedURL</key>
 	<string>https://github.com/Conlin-Git/Misaka/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
