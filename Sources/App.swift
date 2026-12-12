@@ -231,9 +231,6 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         guard rate != clockRate else { return }
         clockRate=rate
         setClockRate?(rate)
-        // SceneKit redraws on its own loop at this rate, so it must follow the clock as well.
-        view.preferredFramesPerSecond=Int(rate)
-        studio?.preview?.preferredFramesPerSecond=Int(rate)
     }
     /// Posted on any thread; the next frame picks up the new rate.
     @objc private func powerStateChanged(_ notification:Notification) {

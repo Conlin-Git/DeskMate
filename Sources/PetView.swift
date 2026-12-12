@@ -1,8 +1,13 @@
 import AppKit
 import SceneKit
+import Metal
+import QuartzCore
 import os
 
-final class PetView: SCNView {
+/// Draws the scene only when the view is marked for display, so the frame count follows the app's own clock.
+/// SCNView keeps redrawing on its own display link for a while after any change to the scene, at a rate
+/// it picks from `preferredFramesPerSecond`, which does not match the clock.
+final class PetView: NSView {
     let player: Player
     private(set) var imported:ImportedModel?
     private var blink = Blink()
@@ -260,12 +265,11 @@ final class PetView: SCNView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     init(character:Character) {
         player=Player(character)
-        super.init(frame:.zero,options:nil)
+        drawer=SceneDrawer()
+        super.init(frame:.zero)
         let world=SCNScene();scene=world
-        backgroundColor = .clear
         world.background.contents=NSColor.clear
         wantsLayer=true;layer?.isOpaque=false
-        allowsCameraControl=false; preferredFramesPerSecond=PetView.motionRate; antialiasingMode = .multisampling2X
         world.rootNode.addChildNode(character.root)
         cameraNode.camera=SCNCamera();cameraNode.camera?.usesOrthographicProjection=true
         cameraNode.camera?.zNear=0.01;cameraNode.camera?.zFar=20
@@ -414,6 +418,60 @@ final class PetView: SCNView {
     /// Height above the window's bottom edge of a world-space level, such as the floor or a seat.
     func height(ofLevel y: Float) -> CGFloat { project(SIMD3(0,y,0)).y }
 
+    // MARK: Drawing
+
+    private let drawer: SceneDrawer
+    var scene: SCNScene? {
+        get { drawer.renderer.scene }
+        set { drawer.renderer.scene=newValue }
+    }
+    var pointOfView: SCNNode? {
+        get { drawer.renderer.pointOfView }
+        set { drawer.renderer.pointOfView=newValue }
+    }
+    override func makeBackingLayer() -> CALayer { drawer.makeLayer() }
+    /// A Metal layer is not redrawn by AppKit, so marking the view draws one frame once the current pass of the run loop ends.
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set {
+            super.needsDisplay=newValue
+            if newValue && !frameScheduled {
+                frameScheduled=true
+                DispatchQueue.main.async { [weak self] in self?.drawFrame() }
+            }
+        }
+    }
+    private var frameScheduled=false
+    private func drawFrame() {
+        frameScheduled=false
+        guard window != nil, let metal=layer as? CAMetalLayer else { return }
+        let size=convertToBacking(bounds).size
+        if metal.drawableSize != size { metal.drawableSize=size }
+        drawer.draw(metal)
+    }
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsDisplay=true
+    }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if let scale = window?.backingScaleFactor { layer?.contentsScale = scale }
+        needsDisplay=true
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay=true
+    }
+    /// A world point in view coordinates with y pointing up and depth from 0 to 1, as SCNView reports it.
+    func projectPoint(_ point: SCNVector3) -> SCNVector3 {
+        guard let eye = pointOfView, let camera = eye.camera, bounds.width > 0, bounds.height > 0 else { return SCNVector3Zero }
+        let projection = simd_double4x4(camera.projectionTransform(withViewportSize:bounds.size))
+        let world = simd_double4x4(eye.worldTransform)
+        let clip = projection * world.inverse * SIMD4<Double>(Double(point.x),Double(point.y),Double(point.z),1)
+        let ndc = SIMD3(clip.x,clip.y,clip.z)/clip.w
+        return SCNVector3(CGFloat((ndc.x+1)/2)*bounds.width,CGFloat((ndc.y+1)/2)*bounds.height,CGFloat((ndc.z+1)/2))
+    }
+
     // MARK: Dropped text
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -424,5 +482,103 @@ final class PetView: SCNView {
               !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return false }
         onDropText?(text)
         return true
+    }
+}
+
+/// Renders a scene into a Metal layer off the main thread, one frame per request.
+/// A request that arrives while a frame is in progress is drawn right after it, so the last state always shows.
+/// Once requests stop, one more frame follows a moment later, as SCNView does, so resources that SceneKit
+/// finished preparing after the last frame (such as right after the view appears) still show.
+private final class SceneDrawer {
+    let renderer: SCNRenderer
+    private let device: MTLDevice?
+    private let commands: MTLCommandQueue?
+    private let queue = DispatchQueue(label:"misaka.render",qos:.userInteractive)
+    private struct State { var busy = false, again = false, requests = 0, trailing = false }
+    private let state = OSAllocatedUnfairLock(initialState:State())
+    static let trailingDelay = 0.25
+    /// Used only on the render queue.
+    private var targets: (color: MTLTexture, depth: MTLTexture)?
+    static let sampleCount = 2
+    init() {
+        device = MTLCreateSystemDefaultDevice()
+        commands = device?.makeCommandQueue()
+        renderer = SCNRenderer(device:device,options:nil)
+    }
+    func makeLayer() -> CAMetalLayer {
+        let layer = CAMetalLayer()
+        layer.device = device
+        layer.pixelFormat = .bgra8Unorm_srgb
+        layer.colorspace = CGColorSpace(name:CGColorSpace.sRGB)
+        layer.framebufferOnly = true
+        layer.isOpaque = false
+        return layer
+    }
+    /// Called on the main thread after the scene changed.
+    func draw(_ layer: CAMetalLayer) {
+        guard layer.drawableSize.width >= 1, layer.drawableSize.height >= 1 else { return }
+        // Hand the main thread's pending scene changes to the renderer as one step.
+        SCNTransaction.flush()
+        let start = state.withLock { s -> Bool in
+            s.requests += 1
+            if s.busy { s.again = true; return false }
+            s.busy = true; return true
+        }
+        if start { queue.async { [self] in render(layer) } }
+    }
+    private func render(_ layer: CAMetalLayer) {
+        while true {
+            autoreleasepool { frame(layer) }
+            let next = state.withLock { s -> Int? in
+                if s.again { s.again = false; return -1 }
+                s.busy = false
+                if s.trailing { return nil }
+                s.trailing = true; return s.requests
+            }
+            guard let next else { return }
+            if next >= 0 { trail(layer,after:next); return }
+        }
+    }
+    /// Draws once more when no request came in for a moment after request number `seen`.
+    private func trail(_ layer: CAMetalLayer, after seen: Int) {
+        queue.asyncAfter(deadline:.now()+Self.trailingDelay) { [self] in
+            let next = state.withLock { s -> Int? in
+                // A running burst schedules its own trailing frame when it ends.
+                if s.busy { s.trailing = false; return nil }
+                if s.requests == seen { s.trailing = false; return -1 }
+                return s.requests
+            }
+            guard let next else { return }
+            if next < 0 { autoreleasepool { frame(layer) } } else { trail(layer,after:next) }
+        }
+    }
+    private func frame(_ layer: CAMetalLayer) {
+        guard let device, let commands, let drawable = layer.nextDrawable(),
+              let buffer = commands.makeCommandBuffer() else { return }
+        let output = drawable.texture
+        if targets.map({ $0.color.width != output.width || $0.color.height != output.height }) ?? true {
+            func target(_ format: MTLPixelFormat) -> MTLTexture? {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:output.width,height:output.height,mipmapped:false)
+                d.textureType = .type2DMultisample; d.sampleCount = Self.sampleCount
+                d.usage = .renderTarget; d.storageMode = .private
+                return device.makeTexture(descriptor:d)
+            }
+            guard let color = target(output.pixelFormat), let depth = target(.depth32Float) else { return }
+            targets = (color,depth)
+        }
+        guard let targets else { return }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = targets.color
+        pass.colorAttachments[0].resolveTexture = output
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red:0,green:0,blue:0,alpha:0)
+        pass.colorAttachments[0].storeAction = .multisampleResolve
+        pass.depthAttachment.texture = targets.depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .dontCare
+        renderer.render(atTime:CACurrentMediaTime(),viewport:CGRect(x:0,y:0,width:output.width,height:output.height),
+                        commandBuffer:buffer,passDescriptor:pass)
+        buffer.present(drawable)
+        buffer.commit()
     }
 }
