@@ -125,7 +125,7 @@ Misaka 是一款 macOS 菜单栏桌宠。打开应用，穿着常盘台校服的
 open Build/Misaka.app
 ```
 
-首次构建会从 v2.0.0 发布包提取基础动作与道具，并校验 SHA-256。新版角色的网格、蒙皮权重和贴图随源码提供。已有该版本 ZIP 时，可设置 `MISAKA_ASSET_ZIP` 指向本地文件进行离线构建。
+首次构建会从 v2.0.0 发布包提取基础动作与道具，并校验 SHA-256。之后的构建会复用缓存：Swift 源码增量编译，只重新编译改动及受影响的文件；素材、体型适配、去穿模、动作压缩和台词烘焙这一整段按输入内容缓存，只改代码时直接复用。只改代码的构建约 2 秒。构建默认只用一半 CPU 核心并以较低优先级运行，可以用 `MISAKA_JOBS` 指定并行数。缓存放在 `Build/cache` 和 `Build/declip-cache`，删掉后下次会重新生成。新版角色的网格、蒙皮权重和贴图随源码提供。已有该版本 ZIP 时，可设置 `MISAKA_ASSET_ZIP` 指向本地文件进行离线构建。
 
 舞蹈扩展的素材清单位于 `Assets/mixamo-dances.json`。用 Python 下载本地制作素材，再用已安装 Blender `bpy` 的 Python 环境烘焙。第二条命令使用 v2.0.0 解压后原始的 `桌伴.app/Contents/Resources` 目录。
 

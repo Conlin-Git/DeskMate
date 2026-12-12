@@ -6,6 +6,22 @@ APP="$QA/MisakaValidation.app"
 BUILD="${MISAKA_BUILD_DIR:-$PWD/Build}"
 ditto "$BUILD/Misaka.app" "$APP"
 plutil -replace CFBundleIdentifier -string local.misaka.validation "$APP/Contents/Info.plist"
-swiftc -O -target arm64-apple-macos13.0 -module-cache-path "$BUILD/swift-cache" -lsqlite3 Sources/{TextScore,Dialogue,Bubble,Face,Companion,Speech,Appearance,ClipCodec,Interaction,SystemWatch,Character,FlickEffect,PetView,ImportedModel,Storage,Reminders,Settings,Wardrobe,WardrobeView,Garment,Spring}.swift Tests/CompanionChecks.swift Tests/WardrobeChecks.swift Tests/GarmentChecks.swift Tests/SpringChecks.swift Tests/main.swift -o "$APP/Contents/MacOS/Misaka"
+# Compiled incrementally into its own object folder, at lower priority and with capped parallelism.
+renice -n 10 $$ >/dev/null 2>&1 || true
+JOBS="${MISAKA_JOBS:-$(( $(sysctl -n hw.ncpu) / 2 ))}"
+(( JOBS >= 1 )) || JOBS=1
+OBJ="$BUILD/cache/obj/Validation"
+mkdir -p "$OBJ"
+sources=()
+for f in Sources/{TextScore,Dialogue,Bubble,Face,Companion,Speech,Appearance,ClipCodec,Interaction,SystemWatch,Character,FlickEffect,PetView,ImportedModel,Storage,Reminders,Settings,Wardrobe,WardrobeView,Garment,Spring}.swift Tests/CompanionChecks.swift Tests/WardrobeChecks.swift Tests/GarmentChecks.swift Tests/SpringChecks.swift Tests/main.swift; do sources+=("$PWD/$f"); done
+{
+    printf '{"":{"swift-dependencies":"%s/module.swiftdeps"}' "$OBJ"
+    for f in "${sources[@]}"; do
+        n=$(basename "$(dirname "$f")")-$(basename "$f" .swift)
+        printf ',"%s":{"object":"%s/%s.o","swift-dependencies":"%s/%s.swiftdeps"}' "$f" "$OBJ" "$n" "$OBJ" "$n"
+    done
+    printf '}\n'
+} > "$OBJ/output-file-map.json"
+swiftc -O -incremental -j "$JOBS" -output-file-map "$OBJ/output-file-map.json" -target arm64-apple-macos13.0 -module-cache-path "$BUILD/swift-cache" -lsqlite3 "${sources[@]}" -o "$APP/Contents/MacOS/Misaka"
 codesign --force --sign - "$APP"
 "$APP/Contents/MacOS/Misaka" "$@"

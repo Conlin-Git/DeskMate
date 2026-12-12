@@ -117,7 +117,8 @@ func smoothPelvisSeams(_ weights: inout [Float], _ boneIDs: inout [UInt16]) {
         }
     }
     for (cell, influences) in field {
-        let total = influences.values.reduce(0,+)
+        // Sum in bone order: dictionary order changes every run and would change the rounding.
+        let total = influences.keys.sorted().reduce(Float(0)) { $0+influences[$1]! }
         field[cell] = influences.mapValues { $0/total }
     }
     for index in region {
@@ -781,4 +782,6 @@ for directory in ["Motions","Dances"] where FileManager.default.fileExists(atPat
         try write(data,name)
     }
 }
-try JSONEncoder().encode(rig).write(to:file("pet.json"),options:.atomic)
+// Sorted keys make the file identical for identical input, so the arm-declipping cache keyed on it stays valid.
+let encoder=JSONEncoder();encoder.outputFormatting = .sortedKeys
+try encoder.encode(rig).write(to:file("pet.json"),options:.atomic)
