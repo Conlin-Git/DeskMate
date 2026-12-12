@@ -17,6 +17,8 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private var setClockRate: ((Float) -> Void)?
     private var clock: DisplayClock?
     private var clockRate = Float(PetView.motionRate)
+    /// Low Power Mode or a hot Mac: motion is held to a lower frame rate.
+    private var powerSaving = FrameRatePolicy.systemSaving
     private let hotKeys = HotKeys()
     private let calendarWatch = CalendarWatch()
     private var activity = ActivityMonitor()
@@ -123,6 +125,9 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             stopClock={clock.stop()}
             setClockRate={ fps in clock.setRate(fps) }
             setClockRate?(Float(PetView.motionRate))
+            for name in [Notification.Name.NSProcessInfoPowerStateDidChange,ProcessInfo.thermalStateDidChangeNotification] {
+                NotificationCenter.default.addObserver(self,selector:#selector(powerStateChanged(_:)),name:name,object:nil)
+            }
             taskSubscription=library.$tasks.sink { [weak self] tasks in
                 guard let self, !self.shownTasks.isEmpty else {return}
                 self.updateReminders(self.shownTasks.compactMap { shown in
@@ -213,20 +218,26 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         }
 
     }
-    /// Up to 120 fps while the body moves, 30 fps while only the gaze follows the pointer,
-    /// 15 fps for the idle breath and a still bubble, 5 fps when nothing is visible.
+    /// The top rate while the body moves (at most 30 fps in Low Power Mode or when the Mac runs hot),
+    /// 30 fps while only the gaze follows the pointer, 15 fps for the idle breath and a still bubble,
+    /// 5 fps when nothing is visible.
     private func adaptFrameRate(now:Double,petVisible:Bool,previewing:Bool) {
         let mouse=NSEvent.mouseLocation
         if mouse != lastMouse { lastMouse=mouse; mouseMovedAt=now }
         let moving = view.player.action != nil || previewing || speech.speaking || pendingLine != nil
             || trip != nil || perch != nil
-        let rate = library.frameRate.rate(visible:petVisible || previewing,moving:moving,following:now-mouseMovedAt < 0.6)
+        let rate = library.frameRate.rate(visible:petVisible || previewing,moving:moving,following:now-mouseMovedAt < 0.6,
+                                          saving:powerSaving)
         guard rate != clockRate else { return }
         clockRate=rate
         setClockRate?(rate)
         // SceneKit redraws on its own loop at this rate, so it must follow the clock as well.
         view.preferredFramesPerSecond=Int(rate)
         studio?.preview?.preferredFramesPerSecond=Int(rate)
+    }
+    /// Posted on any thread; the next frame picks up the new rate.
+    @objc private func powerStateChanged(_ notification:Notification) {
+        DispatchQueue.main.async { [weak self] in self?.powerSaving = FrameRatePolicy.systemSaving }
     }
     private func play(_ action:PetAction, repeating:Bool=false) {
         guard view.animated, repeating || (!view.player.repeating && !view.player.isDancing) else{return}

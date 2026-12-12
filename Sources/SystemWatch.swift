@@ -169,12 +169,19 @@ final class CalendarWatch {
 /// Frame clock on the refresh of one display. A window display link follows the slowest
 /// screen when refresh rates differ (a 30 Hz monitor held a 120 Hz built-in panel to 30),
 /// so the clock binds to the display that shows the pet and follows it between screens.
+/// Below `timerBelow` fps (the hidden pet) a plain timer ticks instead, so the display link
+/// does not wake at the full refresh rate only to skip almost every frame.
 final class DisplayClock {
+    static let timerBelow: Float = 10
     private var link: CVDisplayLink?
     private let lock = NSLock()
     private var interval = 1.0/30, last = 0.0, pending = false
+    private let tick: () -> Void
+    private var timer: Timer?
+    private var stopped = false
 
     init(display: CGDirectDisplayID?, _ tick: @escaping () -> Void) {
+        self.tick = tick
         if let display { CVDisplayLinkCreateWithCGDisplay(display,&link) } else { CVDisplayLinkCreateWithActiveCGDisplays(&link) }
         guard let link else { return }
         CVDisplayLinkSetOutputHandler(link) { [weak self] _,_,_,_,_ in
@@ -194,7 +201,33 @@ final class DisplayClock {
         }
         CVDisplayLinkStart(link)
     }
+    /// True while the display link drives the clock rather than the low-rate timer.
+    var usesDisplayLink: Bool { link.map(CVDisplayLinkIsRunning) ?? false }
     func setDisplay(_ id: CGDirectDisplayID) { if let link { CVDisplayLinkSetCurrentCGDisplay(link,id) } }
-    func setRate(_ fps: Float) { lock.lock(); interval = 1/Double(max(1,fps)); lock.unlock() }
-    func stop() { if let link { CVDisplayLinkStop(link) } }
+    /// Called on the main thread.
+    func setRate(_ fps: Float) {
+        lock.lock(); interval = 1/Double(max(1,fps)); lock.unlock()
+        guard !stopped, let link else { return }
+        if fps < Self.timerBelow {
+            if CVDisplayLinkIsRunning(link) { CVDisplayLinkStop(link) }
+            timer?.invalidate()
+            let every = 1/Double(max(1,fps))
+            let timer = Timer(timeInterval:every,repeats:true) { [weak self] _ in
+                guard let self else { return }
+                self.lock.lock(); self.last = ProcessInfo.processInfo.systemUptime; self.lock.unlock()
+                self.tick()
+            }
+            timer.tolerance = every*0.1
+            RunLoop.main.add(timer,forMode:.common)
+            self.timer = timer
+        } else {
+            timer?.invalidate(); timer = nil
+            if !CVDisplayLinkIsRunning(link) { CVDisplayLinkStart(link) }
+        }
+    }
+    func stop() {
+        stopped = true
+        timer?.invalidate(); timer = nil
+        if let link { CVDisplayLinkStop(link) }
+    }
 }

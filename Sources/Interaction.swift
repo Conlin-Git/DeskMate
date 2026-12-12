@@ -16,15 +16,25 @@ enum BodyPart: String {
 
 /// Frame rate for the pet window. Adaptive mode spends the top rate only while the body
 /// moves; a fixed rate holds whenever the pet is on screen. Hidden pets always idle at 5 fps.
+/// While the system saves energy (Low Power Mode, or a serious or critical thermal state)
+/// the top rate is held to 30 fps.
 struct FrameRatePolicy: Equatable {
     static let choices = [30,60,120]
+    static let savingTop = 30
     var fixed = false
-    var top = 120
+    var top = 60
 
-    func rate(visible: Bool, moving: Bool, following: Bool) -> Float {
+    func rate(visible: Bool, moving: Bool, following: Bool, saving: Bool = false) -> Float {
         guard visible else { return 5 }
+        let top = saving ? min(Self.savingTop,self.top) : self.top
         if fixed { return Float(top) }
         return Float(moving ? top : (following ? min(30,top) : 15))
+    }
+
+    /// Low Power Mode is on, or the Mac runs hot enough that the system asks apps to do less.
+    static var systemSaving: Bool {
+        let info = ProcessInfo.processInfo
+        return info.isLowPowerModeEnabled || info.thermalState == .serious || info.thermalState == .critical
     }
 }
 

@@ -34,20 +34,32 @@ struct Blink {
 final class PaintedFace {
     private final class Layer {
         let node: SCNNode
-        let images: [FaceMood: [NSImage?]]
+        /// One material per mood and step, built once: swapping a material keeps its texture, while
+        /// setting new contents makes SceneKit convert the image again.
+        let materials: [FaceMood: [SCNMaterial?]]
         private var previousMood: FaceMood?
         private var previousStep = -1
 
-        init(geometry: SCNGeometry, images: [FaceMood: [NSImage?]]) {
-            self.images = images
+        static func materials(_ images: [FaceMood: [NSImage?]]) -> [FaceMood: [SCNMaterial?]] {
+            images.mapValues { steps in
+                steps.map { image in
+                    image.map { image in
+                        let mat = SCNMaterial()
+                        mat.lightingModel = .blinn
+                        mat.specular.contents = NSColor(calibratedWhite: 0.055, alpha: 1)
+                        mat.isDoubleSided = true
+                        mat.writesToDepthBuffer = false
+                        mat.diffuse.mipFilter = .linear
+                        mat.diffuse.contents = image
+                        return mat
+                    }
+                }
+            }
+        }
+        init(geometry: SCNGeometry, materials: [FaceMood: [SCNMaterial?]]) {
+            self.materials = materials
             let copy = geometry.copy() as! SCNGeometry
-            let mat = SCNMaterial()
-            mat.lightingModel = .blinn
-            mat.specular.contents = NSColor(calibratedWhite: 0.055, alpha: 1)
-            mat.isDoubleSided = true
-            mat.writesToDepthBuffer = false
-            mat.diffuse.mipFilter = .linear
-            copy.materials = [mat]
+            copy.materials = [materials[.neutral]?.compactMap { $0 }.first ?? SCNMaterial()]
             node = SCNNode(geometry: copy)
             node.renderingOrder = 1
             node.isHidden = true
@@ -61,9 +73,9 @@ final class PaintedFace {
             guard step != previousStep || mood != previousMood else { return }
             previousMood = mood
             previousStep = step
-            let image = images[mood]?[step]
-            node.geometry?.firstMaterial?.diffuse.contents = image
-            node.isHidden = image == nil
+            guard let material = materials[mood]?[step] else { node.isHidden = true; return }
+            if node.geometry?.firstMaterial !== material { node.geometry?.firstMaterial = material }
+            node.isHidden = false
         }
     }
     private let eyes: Layer, mouth: Layer
@@ -118,7 +130,7 @@ final class PaintedFace {
                     return image
                 }
             }
-            let layer = Layer(geometry:geo, images:images)
+            let layer = Layer(geometry:geo, materials:Layer.materials(images))
             let weights = SCNGeometrySource(data:skinWeights.withUnsafeBytes { Data($0) }, semantic:.boneWeights,
                 vectorCount:points.count, usesFloatComponents:true, componentsPerVector:4, bytesPerComponent:4, dataOffset:0, dataStride:16)
             let ids = SCNGeometrySource(data:skinIDs.withUnsafeBytes { Data($0) }, semantic:.boneIndices,
@@ -132,8 +144,8 @@ final class PaintedFace {
         root.addChildNode(mouth.node)
     }
     init(sharing face: PaintedFace, bones: [SCNNode]) {
-        eyes = Layer(geometry:face.eyes.node.geometry!, images:face.eyes.images)
-        mouth = Layer(geometry:face.mouth.node.geometry!, images:face.mouth.images)
+        eyes = Layer(geometry:face.eyes.node.geometry!, materials:face.eyes.materials)
+        mouth = Layer(geometry:face.mouth.node.geometry!, materials:face.mouth.materials)
         for (copy,original) in [(eyes,face.eyes),(mouth,face.mouth)] {
             let skin = original.node.skinner!
             copy.bind(bones:bones,inverses:skin.boneInverseBindTransforms!,weights:skin.boneWeights,indices:skin.boneIndices)

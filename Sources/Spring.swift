@@ -87,25 +87,33 @@ final class SpringRig {
                                     bindLength:max(0.0001,simd_distance(start,end))))
         }
         self.capsules = capsules
+        shapes = capsules.map { _ in Shape(a:.zero,b:.zero,radius:0) }
+        swingByJoint = Array(repeating:nil,count:joints.count)
     }
 
     static func distance(_ p: SIMD3<Float>, _ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float {
         let ab = b-a, t = simd_length_squared(ab) > 0 ? min(1,max(0,simd_dot(p-a,ab)/simd_length_squared(ab))) : 0
         return simd_distance(p,a+ab*t)
     }
-    private struct Shape { let a: SIMD3<Float>; let b: SIMD3<Float>; let radius: Float }
-    private func shapes() -> [Shape] {
-        capsules.map { c in
-            let a = c.a.simdWorldPosition, b = c.b.simdWorldPosition
-            return Shape(a:a,b:b,radius:c.radius*simd_distance(a,b)/c.bindLength)
+    private struct Shape { var a: SIMD3<Float>; var b: SIMD3<Float>; var radius: Float }
+    /// The capsules where they are this frame, refilled in place every update.
+    private var shapes: [Shape]
+    private func placeShapes() {
+        for i in capsules.indices {
+            let c = capsules[i], a = c.a.simdWorldPosition, b = c.b.simdWorldPosition
+            shapes[i] = Shape(a:a,b:b,radius:c.radius*simd_distance(a,b)/c.bindLength)
         }
     }
-    /// How far the points sink into the capsules, at most.
-    private func depth(_ points: [SIMD3<Float>], _ shapes: [Shape]) -> Float {
+    /// How far the carried points, placed by `m`, sink into the capsules, at most.
+    private func depth(_ samples: [SIMD4<Float>], _ m: simd_float4x4) -> Float {
         var deepest: Float = 0
-        for p in points { for s in shapes { deepest = max(deepest,s.radius-Self.distance(p,s.a,s.b)) } }
+        for sample in samples {
+            let p = point(m,sample)
+            for s in shapes { deepest = max(deepest,s.radius-Self.distance(p,s.a,s.b)) }
+        }
         return deepest
     }
+    private static let fallbacks: [Float] = [1,0.66,0.33,0]
     private func world(_ j: Joint, _ local: simd_quatf, parent: simd_float4x4) -> simd_float4x4 {
         var m = simd_float4x4(local)
         let s = j.node.simdScale
@@ -117,7 +125,12 @@ final class SpringRig {
 
     /// The largest angle any spring has swung away from the animated pose in the last frame, for diagnostics.
     private(set) var lastSwing: Float = 0
-    private(set) var swings: [String:Float] = [:]
+    private var swingByJoint: [Float?]
+    var swings: [String:Float] {
+        var all = [String:Float]()
+        for (j,swing) in zip(joints,swingByJoint) { if let swing { all[j.name] = swing } }
+        return all
+    }
     /// How much deeper than the animation the carried points sat in a capsule, at most, in the last frame.
     private(set) var extraDepth: Float = 0
 
@@ -130,7 +143,7 @@ final class SpringRig {
         leftover = min(leftover+max(0,min(elapsed,0.25)),0.25)
         var steps = 0
         while leftover >= Self.step { leftover -= Self.step; steps += 1 }
-        let shapes = self.shapes()
+        placeShapes()
         lastSwing = 0; extraDepth = 0
         for i in joints.indices {
             var j = joints[i]
@@ -175,11 +188,11 @@ final class SpringRig {
             var chosen = parentRotation.inverse*(simd_quatf(from:aim,to:direction)*animatedWorld)
             // Never carry the cloth deeper into a leg, hand or the head than the animation does.
             if !j.samples.isEmpty && !shapes.isEmpty {
-                let base = depth(j.samples.map { point(pose,$0) },shapes)
+                let base = depth(j.samples,pose)
                 let swung = chosen
-                for t: Float in [1,0.66,0.33,0] {
+                for t in Self.fallbacks {
                     let candidate = simd_slerp(local,swung,t)
-                    let sunk = t == 0 ? base : depth(j.samples.map { point(world(j,candidate,parent:parent),$0) },shapes)
+                    let sunk = t == 0 ? base : depth(j.samples,world(j,candidate,parent:parent))
                     if t == 0 || sunk <= base+0.003 {
                         chosen = candidate
                         extraDepth = max(extraDepth,sunk-base)
@@ -194,7 +207,7 @@ final class SpringRig {
             j.node.simdOrientation = chosen
             let swing = acos(min(1,abs((chosen*local.inverse).real)))*2
             lastSwing = max(lastSwing,swing)
-            swings[j.name] = swing
+            swingByJoint[i] = swing
             joints[i] = j
         }
     }

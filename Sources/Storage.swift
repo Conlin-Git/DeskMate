@@ -193,7 +193,7 @@ final class Library:ObservableObject {
         calendarLead = Self.calendarLeadChoices.contains(defaults.integer(forKey:"calendarLead")) ? defaults.integer(forKey:"calendarLead") : 10
         hotKeys = flag("hotKeys",true)
         let top = defaults.integer(forKey:"frameRateTop")
-        frameRate = FrameRatePolicy(fixed:flag("frameRateFixed",false),top:FrameRatePolicy.choices.contains(top) ? top : 120)
+        frameRate = FrameRatePolicy(fixed:flag("frameRateFixed",false),top:FrameRatePolicy.choices.contains(top) ? top : FrameRatePolicy().top)
         hourly=defaults.bool(forKey:"hourly");hourlyText=defaults.string(forKey:"hourlyText") ?? "起来走走，看看远处。"
         // The reminder action used to be a rotation slot of the active character; keep that choice once.
         reminderAction=defaults.string(forKey:"reminderAction") ?? previous.reminderAction?.rawValue ?? ""

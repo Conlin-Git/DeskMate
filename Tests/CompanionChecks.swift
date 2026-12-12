@@ -330,14 +330,25 @@ func checkInteraction(_ c: Character, resources: URL, defaults: UserDefaults) th
     }
 
     var adaptive = FrameRatePolicy()
-    try check(adaptive.rate(visible:true,moving:true,following:false) == 120 && adaptive.rate(visible:true,moving:false,following:true) == 30 &&
+    try check(adaptive.rate(visible:true,moving:true,following:false) == 60 && adaptive.rate(visible:true,moving:false,following:true) == 30 &&
               adaptive.rate(visible:true,moving:false,following:false) == 15 && adaptive.rate(visible:false,moving:true,following:true) == 5,
-              "自适应帧率分档")
-    adaptive.top = 60
-    try check(adaptive.rate(visible:true,moving:true,following:false) == 60,"自适应的最高帧率可调")
+              "自适应帧率分档，默认最高 60 帧")
+    adaptive.top = 120
+    try check(adaptive.rate(visible:true,moving:true,following:false) == 120,"自适应的最高帧率可调")
+    try check(adaptive.rate(visible:true,moving:true,following:false,saving:true) == 30 &&
+              adaptive.rate(visible:true,moving:false,following:false,saving:true) == 15 &&
+              adaptive.rate(visible:false,moving:true,following:false,saving:true) == 5,"低电量或过热时动作最高 30 帧，隐藏仍为 5 帧")
     let fixed = FrameRatePolicy(fixed:true,top:60)
     try check(fixed.rate(visible:true,moving:false,following:false) == 60 && fixed.rate(visible:false,moving:true,following:false) == 5,
               "固定帧率在显示时恒定，隐藏时仍降到最低")
+    try check(fixed.rate(visible:true,moving:false,following:false,saving:true) == 30,"低电量或过热时固定帧率也降到 30 帧")
+    let clock = DisplayClock(display:CGMainDisplayID()) {}
+    clock.setRate(5)
+    let idle = !clock.usesDisplayLink
+    clock.setRate(60)
+    let resumed = clock.usesDisplayLink
+    clock.stop()
+    try check(idle && resumed,"人物隐藏的 5 帧不再由显示器刷新驱动，恢复后重新跟随显示器")
     let prefs = UserDefaults(suiteName:"local.misaka.tests.interaction.\(UUID())")!
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("interaction-\(UUID())")
     let fresh = try Library(directory:folder,defaults:prefs)
