@@ -419,5 +419,7 @@ do {
     print("第九阶段通过：直筒裤与上衣的导入、权重继承、裙子替换、身体遮挡、全部动作跟随、自带权重、贴合缓存、FBX 服装、导入角色与脱下还原。")
     try checkSprings(view)
     print("第十阶段通过：裙摆与头发弹簧骨骼在全部动作中稳定、会摆动、能回正，且不比动画更穿模。")
+    try checkFeatures(c,scratch:out)
+    print("第十一阶段通过：自定义全局快捷键的保存、清除、恢复默认与占用提示，收藏与最近播放，动作缩略图的后台生成与缓存，诊断包内容。")
     print("PASS")
 } catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}

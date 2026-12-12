@@ -118,8 +118,9 @@ struct FocusTimer {
 }
 
 /// `misakapet://` commands from Shortcuts, scripts and other apps.
+/// `visibility` comes from the Shortcuts actions only: true shows the pet, false hides her, nil toggles.
 enum PetCommand: Equatable {
-    case action(PetAction), auto, say(String, PetAction?)
+    case action(PetAction), auto, say(String, PetAction?), visibility(Bool?)
     static let sayLimit = 120
 
     static func parse(_ url: URL) -> PetCommand? {

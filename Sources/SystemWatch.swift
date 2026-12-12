@@ -95,10 +95,11 @@ final class HotKeys {
     private static var handler: EventHandlerRef?
     private var refs = [EventHotKeyRef]()
 
-    static let toggleTitle = "⌃⌥M", homeTitle = "⌃⌥⇧M"
-    static let bindings: [(key: Int, modifiers: Int)] = [(kVK_ANSI_M,controlKey|optionKey),(kVK_ANSI_M,controlKey|optionKey|shiftKey)]
-
-    func register(_ list: [Binding]) {
+    /// Another application registered the same keys.
+    static let taken = OSStatus(eventHotKeyExistsErr)
+    /// Registers each binding exclusively and returns its status: noErr, or eventHotKeyExistsErr when
+    /// another application holds the same keys.
+    @discardableResult func register(_ list: [Binding]) -> [OSStatus] {
         unregister()
         if Self.handler == nil {
             var type = EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
@@ -110,12 +111,14 @@ final class HotKeys {
                 return noErr
             },1,&type,nil,&Self.handler)
         }
-        for (index,binding) in list.enumerated() {
+        return list.enumerated().map { index,binding in
             let id = UInt32(index+1)
             var ref: EventHotKeyRef?
             let status = RegisterEventHotKey(UInt32(binding.key),UInt32(binding.modifiers),
-                                             EventHotKeyID(signature:OSType(0x4D53_4B41),id:id),GetApplicationEventTarget(),0,&ref)
+                                             EventHotKeyID(signature:OSType(0x4D53_4B41),id:id),GetApplicationEventTarget(),
+                                             OptionBits(kEventHotKeyExclusive),&ref)
             if status == noErr, let ref { refs.append(ref); Self.actions[id] = binding.action }
+            return status
         }
     }
     func unregister() {

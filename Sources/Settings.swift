@@ -31,6 +31,8 @@ final class Studio:ObservableObject {
     @Published var tab:Int {didSet {if tab==0 {openPreview()}}}
     var onApply:((Profile,ImportedModel?)->Void)?
     var onActiveProfileRemoved:((Profile)->Void)?
+    /// Stills of the actions for the library list, made as rows come into view.
+    private(set) lazy var thumbnails=ActionThumbnails(directory:library.directory,character:character)
     init(library:Library,character:Character,tab:Int) {
         self.library=library;self.character=character;self.tab=tab
         let active=library.profile(library.active)
@@ -182,6 +184,7 @@ final class Studio:ObservableObject {
     func play(_ id:String) {
         guard !loading,let preview,preview.animated,let a=PetAction(rawValue:id) else{return}
         if action != id {action=id}
+        library.noteRecent(id)
         preview.play(a,at:ProcessInfo.processInfo.systemUptime)
     }
     func importModel(){
@@ -251,7 +254,7 @@ struct SettingsView:View {
             }.padding(18).tabItem{Label("角色与动作",systemImage:"figure.stand")}.tag(0)
             TasksView(library:library).tabItem{Label("待办提醒",systemImage:"checklist")}.tag(1)
             generalForm.tabItem{Label("通用",systemImage:"gearshape")}.tag(2)
-            AboutView(update:update).tabItem{Label("关于",systemImage:"info.circle")}.tag(3)
+            AboutView(library:library,update:update).tabItem{Label("关于",systemImage:"info.circle")}.tag(3)
         }.frame(minWidth:720,minHeight:540)
         .sheet(isPresented:$showMap){MappingView(studio:studio)}
         .confirmationDialog("移除导入角色？",isPresented:Binding(get:{removingProfile != nil},set:{if !$0 {removingProfile=nil}}),
@@ -331,6 +334,7 @@ struct SettingsView:View {
                      : "做动作、走动和说话时用最高帧率，只有视线跟随鼠标时 30 帧，静止时 15 帧。")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("实际帧率不会超过人物所在显示器的刷新率。").font(.caption).foregroundStyle(.secondary)
+                Text("低电量模式或机器过热时，动作最高 30 帧。").font(.caption).foregroundStyle(.secondary)
             }
             Section("互动") {
                 Toggle("摸头、握手、拖动时有反应", isOn:$library.touchReactions)
@@ -363,8 +367,13 @@ struct SettingsView:View {
             }
             Section("快捷键") {
                 Toggle("启用全局快捷键", isOn:$library.hotKeys)
-                LabeledContent("显示或隐藏桌宠", value:HotKeys.toggleTitle)
-                LabeledContent("移回屏幕右下角", value:HotKeys.homeTitle)
+                ForEach(HotKeyAction.allCases) {action in
+                    LabeledContent(action.title) {ShortcutRecorder(library:library,action:action)}
+                    if library.hotKeys,let problem=library.hotKeyProblems[action] {
+                        Label(problem,systemImage:"exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                    }
+                }.disabled(!library.hotKeys)
+                Text("点按右侧按钮后按下新的组合键，需包含 ⌘、⌃ 或 ⌥；按 Esc 取消。").font(.caption).foregroundStyle(.secondary)
             }
             Section("提醒") {
                 Toggle("每小时整点提醒",isOn:$library.hourly)
@@ -386,20 +395,36 @@ private struct ActionStudio:View {
     @State private var search=""
     @State private var category:String?
 
+    @ObservedObject private var library:Library
+    init(studio:Studio,animated:Bool) {
+        self.studio=studio;self.animated=animated;library=studio.library
+    }
+
     var body:some View {
         let rotation=studio.draft.slots.enumerated().filter {!$0.element.isEmpty}
         let inRotation=Set(rotation.map(\.element))
-        VStack(alignment:.leading,spacing:10) {
+        let profile=studio.draft.id
+        let favorites=(library.favorites[profile] ?? []).compactMap(PetAction.init(rawValue:))
+        let recent=library.recentActions.compactMap(PetAction.init(rawValue:))
+        let subject=ActionThumbnails.Subject(studio.draft,library:library)
+        let custom:(title:String,actions:[PetAction],empty:String)?
+        switch category {
+        case CategoryBar.favorites?: custom=("收藏",favorites,"还没有收藏的动作。在动作上右键，选「收藏」。")
+        case CategoryBar.recent?: custom=("最近播放",recent,"还没有最近播放的动作。")
+        default: custom=nil
+        }
+        return VStack(alignment:.leading,spacing:10) {
             HStack {
                 Text("动作库").font(.headline)
                 Spacer()
                 TextField("搜索动作",text:$search).textFieldStyle(.roundedBorder).frame(width:170)
             }
-            CategoryBar(selection:$category)
-            ActionList(query:search,category:category,selection:studio.action) {action in
+            CategoryBar(selection:$category,extras:[(CategoryBar.favorites,"收藏",favorites.count),(CategoryBar.recent,"最近",recent.count)])
+            ActionList(query:search,category:category,selection:studio.action,custom:custom) {action in
                 ActionRow(action:action,selected:studio.action==action.rawValue,inRotation:inRotation.contains(action.rawValue),
                           pinned:studio.draft.pinnedAction==action.rawValue,animated:animated,
-                          canAdd:rotation.count<Profile.slotCount,studio:studio)
+                          canAdd:rotation.count<Profile.slotCount,
+                          favorite:library.isFavorite(action.rawValue,profile:profile),subject:subject,studio:studio)
             }.background(Color(nsColor:.controlBackgroundColor).opacity(0.5),in:RoundedRectangle(cornerRadius:8))
             Divider()
             HStack {
@@ -435,15 +460,18 @@ private struct ActionStudio:View {
 
 private struct ActionRow:View {
     let action:PetAction
-    let selected:Bool, inRotation:Bool, pinned:Bool, animated:Bool, canAdd:Bool
+    let selected:Bool, inRotation:Bool, pinned:Bool, animated:Bool, canAdd:Bool, favorite:Bool
+    let subject:ActionThumbnails.Subject
     let studio:Studio
     var body:some View {
         HStack(spacing:8) {
             Button {studio.play(action.rawValue)} label: {
                 HStack(spacing:6) {
+                    ActionThumbnail(action:action,subject:subject,thumbnails:studio.thumbnails)
                     Image(systemName:selected ? "play.circle.fill":"play.circle").foregroundStyle(selected ? Color.accentColor:.secondary)
                     Text(action.title).lineLimit(1)
                     if pinned {Image(systemName:"pin.fill").imageScale(.small).foregroundStyle(.secondary)}
+                    if favorite {Image(systemName:"star.fill").imageScale(.small).foregroundStyle(.yellow).accessibilityLabel("已收藏")}
                     Spacer(minLength:4)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(!animated).help("预览「\(action.title)」")
@@ -454,10 +482,13 @@ private struct ActionRow:View {
                     .foregroundStyle(inRotation ? Color.accentColor:.secondary)
             }.buttonStyle(.plain).disabled(!inRotation && !canAdd)
                 .help(inRotation ? "移出桌面轮播" : "加入桌面轮播").accessibilityLabel(inRotation ? "移出桌面轮播" : "加入桌面轮播")
-        }.padding(.horizontal,8).frame(height:26)
+        }.padding(.horizontal,8).frame(height:38)
             .background(selected ? Color.accentColor.opacity(0.12):.clear,in:RoundedRectangle(cornerRadius:5))
             .contextMenu {
                 Button("预览"){studio.play(action.rawValue)}.disabled(!animated)
+                Button(favorite ? "取消收藏":"收藏"){
+                    studio.library.setFavorite(action.rawValue,profile:studio.draft.id,on:!favorite)
+                }
                 Button(inRotation ? "移出桌面轮播":"加入桌面轮播"){
                     if inRotation {studio.removeFromRotation(action.rawValue)} else {studio.addToRotation(action.rawValue)}
                 }.disabled(!inRotation && !canAdd)
@@ -482,11 +513,15 @@ private struct RotationChip:View {
 
 /// Horizontal filter of action categories; `nil` shows everything.
 private struct CategoryBar:View {
+    static let favorites="@favorites", recent="@recent"
     @Binding var selection:String?
+    /// Lists of the library's own, shown after 「全部」: favourites and recent plays.
+    var extras:[(id:String,title:String,count:Int)]=[]
     var body:some View {
         ScrollView(.horizontal,showsIndicators:false) {
             HStack(spacing:6) {
                 chip("全部",id:nil,count:PetAction.allCases.count)
+                ForEach(extras,id:\.id) {extra in chip(extra.title,id:extra.id,count:extra.count)}
                 ForEach(PetAction.grouped,id:\.category.id) {group in
                     chip(group.category.title,id:group.category.id,count:group.actions.count)
                 }
@@ -510,14 +545,15 @@ extension PetAction {
         let normalized=text.replacingOccurrences(of:"_",with:" ")
         return grouped.compactMap { group in
             guard category==nil || group.category.id==category else {return nil}
-            let actions=text.isEmpty ? group.actions : group.actions.filter { a in
-                a.title.localizedCaseInsensitiveContains(text) ||
-                a.rawValue.replacingOccurrences(of:"_",with:" ").localizedCaseInsensitiveContains(normalized) ||
-                (danceTitles[a.rawValue]?.localizedCaseInsensitiveContains(text) ?? false) ||
-                group.category.title.localizedCaseInsensitiveContains(text)
-            }
+            let actions=text.isEmpty ? group.actions : group.actions.filter {$0.matches(text,normalized:normalized)}
             return actions.isEmpty ? nil : (group.category,actions)
         }
+    }
+    func matches(_ text:String,normalized:String)->Bool {
+        title.localizedCaseInsensitiveContains(text) ||
+            rawValue.replacingOccurrences(of:"_",with:" ").localizedCaseInsensitiveContains(normalized) ||
+            (Self.danceTitles[rawValue]?.localizedCaseInsensitiveContains(text) ?? false) ||
+            category.title.localizedCaseInsensitiveContains(text)
     }
 }
 
@@ -526,11 +562,23 @@ private struct ActionList<Row:View>:View {
     let query:String
     let category:String?
     let selection:String
+    /// A list of its own, such as favourites, in its own order; `empty` explains an empty list.
+    var custom:(title:String,actions:[PetAction],empty:String)?=nil
     @ViewBuilder let row:(PetAction)->Row
     var body:some View {
-        let groups=PetAction.groups(matching:query,category:category)
+        let text=query.trimmingCharacters(in:.whitespacesAndNewlines)
+        let groups:[(category:PetAction.Category,actions:[PetAction])]
+        if let custom {
+            let normalized=text.replacingOccurrences(of:"_",with:" ")
+            let actions=text.isEmpty ? custom.actions : custom.actions.filter {$0.matches(text,normalized:normalized)}
+            groups=actions.isEmpty ? [] : [(PetAction.Category(id:category ?? custom.title,title:custom.title),actions)]
+        } else {
+            groups=PetAction.groups(matching:query,category:category)
+        }
+        return Group {
         if groups.isEmpty {
-            Text("没有匹配的动作").foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
+            Text(custom != nil && text.isEmpty ? custom!.empty : "没有匹配的动作").foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).padding().frame(maxWidth:.infinity,maxHeight:.infinity)
         } else {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0,pinnedViews:[.sectionHeaders]) {
@@ -545,6 +593,7 @@ private struct ActionList<Row:View>:View {
                     }
                 }.padding(.vertical,2)
             }.id("\(query)|\(category ?? "")")
+        }
         }
     }
 }
@@ -617,7 +666,9 @@ private struct ActionChoices:View {
     }
 }
 private struct AboutView:View {
+    let library:Library
     let update:()->Void
+    @State private var exporting=false
     private let authorURL=URL(string:"https://github.com/Conlin-Git")!
     private let projectURL=URL(string:"https://github.com/Conlin-Git/Misaka")!
     private var version:String {
@@ -656,10 +707,30 @@ private struct AboutView:View {
                     }
                     infoRow("问题反馈") {Link("GitHub Issues",destination:projectURL.appendingPathComponent("issues"))}
                 }
+                VStack(spacing:6) {
+                    Button(exporting ? "正在导出…" : "导出诊断信息…",action:exportDiagnostics).disabled(exporting)
+                    Text(Diagnostics.contentsSummary)
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .fixedSize(horizontal:false,vertical:true).frame(maxWidth:460)
+                }
                 if let copyright=Bundle.main.object(forInfoDictionaryKey:"NSHumanReadableCopyright") as? String {
                     Text(copyright).font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(24).frame(maxWidth:.infinity)
+        }
+    }
+
+    private func exportDiagnostics() {
+        let panel=NSSavePanel()
+        panel.allowedContentTypes=[.zip]
+        panel.nameFieldStringValue=Diagnostics.defaultFileName()
+        panel.message="诊断包包含："+Diagnostics.contentsSummary
+        guard panel.runModal() == .OK,let url=panel.url else {return}
+        exporting=true
+        Diagnostics.export(library:library,to:url) {error in
+            exporting=false
+            if let error {library.error="导出诊断信息失败。"+error.localizedDescription}
+            else {NSWorkspace.shared.activateFileViewerSelecting([url])}
         }
     }
 

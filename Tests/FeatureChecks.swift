@@ -1,0 +1,189 @@
+import AppKit
+import Carbon.HIToolbox
+import OSLog
+
+/// Waits on the main run loop until `done` or the deadline.
+private func wait(_ seconds: Double, until done: () -> Bool) {
+    let deadline = Date().addingTimeInterval(seconds)
+    while !done() && Date() < deadline { RunLoop.current.run(until:Date().addingTimeInterval(0.01)) }
+}
+
+/// Global shortcuts, favourites and recent plays, action stills and the diagnostics zip.
+func checkFeatures(_ c: Character, scratch: URL) throws {
+    try checkShortcuts(scratch:scratch)
+    try checkActionLists(scratch:scratch)
+    try checkThumbnails(c,scratch:scratch)
+    try checkDiagnostics(scratch:scratch)
+}
+
+private func checkShortcuts(scratch: URL) throws {
+    let suite = "local.misaka.tests.hotkeys.\(UUID())"
+    let prefs = UserDefaults(suiteName:suite)!
+    let folder = scratch.appendingPathComponent("hotkeys-\(UUID())")
+    var library = try Library(directory:folder,defaults:prefs)
+    let toggle = HotKeyShortcut(key:kVK_ANSI_M,modifiers:controlKey|optionKey)
+    try check(library.shortcut(.toggle) == toggle && library.shortcut(.home) == HotKeyShortcut(key:kVK_ANSI_M,modifiers:controlKey|optionKey|shiftKey),
+              "老用户沿用 ⌃⌥M 和 ⌃⌥⇧M")
+    try check(toggle.modifierSymbols == "⌃⌥" && library.shortcut(.home)!.modifierSymbols == "⌃⌥⇧" && toggle.title.hasSuffix("M"),
+              "快捷键按 ⌃⌥⇧⌘ 顺序显示")
+    try check(toggle.menuModifiers == [.control,.option] && toggle.menuKeyEquivalent == toggle.menuKeyEquivalent.lowercased()
+              && !toggle.menuKeyEquivalent.isEmpty,"菜单项显示同一组合键")
+    let item = NSMenuItem(title:"隐藏桌宠",action:nil,keyEquivalent:"")
+    item.show(library.shortcut(.home))
+    try check(item.keyEquivalentModifierMask == [.control,.option,.shift],"菜单项带上 ⇧")
+    item.show(nil)
+    try check(item.keyEquivalent.isEmpty && item.keyEquivalentModifierMask.isEmpty,"清除后菜单项不显示快捷键")
+
+    let custom = HotKeyShortcut(key:kVK_ANSI_K,modifiers:cmdKey|optionKey)
+    var changes = 0
+    library.onHotKeysChange = { changes += 1 }
+    try check(library.setShortcut(custom,for:.toggle) == nil && changes == 1,"保存自定义快捷键并重新注册")
+    try check(library.setShortcut(HotKeyShortcut(key:kVK_ANSI_K,modifiers:shiftKey),for:.home) != nil
+              && library.setShortcut(HotKeyShortcut(key:kVK_ANSI_K,modifiers:0),for:.home) != nil,"必须含 ⌘、⌃ 或 ⌥")
+    try check(library.setShortcut(custom,for:.home) != nil,"同一组合键不能给两个功能")
+    try check(library.setShortcut(nil,for:.home) == nil && library.shortcut(.home) == nil,"可以清除快捷键")
+    library = try Library(directory:folder,defaults:prefs)
+    try check(library.shortcut(.toggle) == custom && library.shortcut(.home) == nil,"自定义和清除重启后保留")
+    try check(library.resetShortcut(.home) == nil && library.shortcut(.home) == HotKeyAction.home.defaultShortcut,"恢复默认")
+    try check(library.resetShortcut(.toggle) == nil,"恢复默认")
+    try check(try Library(directory:folder,defaults:prefs).shortcut(.toggle) == toggle,"恢复默认后重启仍是默认")
+    prefs.set(["key":kVK_ANSI_K,"modifiers":shiftKey],forKey:"hotKey.toggle")
+    try check(HotKeyShortcut.stored(for:.toggle,in:prefs) == toggle,"无效的保存值回到默认")
+    let event = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[.command,.control,.capsLock],timestamp:0,
+                                 windowNumber:0,context:nil,characters:"j",charactersIgnoringModifiers:"j",isARepeat:false,keyCode:UInt16(kVK_ANSI_J))!
+    try check(HotKeyShortcut(event:event) == HotKeyShortcut(key:kVK_ANSI_J,modifiers:cmdKey|controlKey),"录制时只取修饰键和键位")
+    try check(HotKeyShortcut(key:kVK_F5,modifiers:cmdKey).title == "⌘F5" && HotKeyShortcut(key:kVK_Space,modifiers:optionKey).title == "⌥空格",
+              "功能键和空格的名称")
+
+    // Registration reports a combination that is already taken.
+    let keys = HotKeys()
+    let rare = HotKeyShortcut(key:kVK_F19,modifiers:cmdKey|optionKey|controlKey|shiftKey)
+    let statuses = keys.register([HotKeys.Binding(key:rare.key,modifiers:rare.modifiers) {},HotKeys.Binding(key:rare.key,modifiers:rare.modifiers) {}])
+    keys.unregister()
+    try check(statuses.first == noErr && statuses.last == HotKeys.taken,"组合键被占用时注册失败并给出原因")
+    prefs.removePersistentDomain(forName:suite)
+}
+
+private func checkActionLists(scratch: URL) throws {
+    let suite = "local.misaka.tests.lists.\(UUID())"
+    let prefs = UserDefaults(suiteName:suite)!
+    let folder = scratch.appendingPathComponent("lists-\(UUID())")
+    var library = try Library(directory:folder,defaults:prefs)
+    let keys = PetAction.allCases.prefix(12).map(\.rawValue)
+    for key in keys { library.noteRecent(key) }
+    try check(library.recentActions == Array(keys.reversed().prefix(10)),"最近播放保留最新的 10 个")
+    library.noteRecent(keys[5])
+    try check(library.recentActions.first == keys[5] && library.recentActions.count == 10
+              && library.recentActions.filter { $0 == keys[5] }.count == 1,"再次播放移到最前且不重复")
+    library.setFavorite("Clap",profile:"original",on:true)
+    library.setFavorite("Jump",profile:"original",on:true)
+    library.setFavorite("Run",profile:"imported",on:true)
+    library.setFavorite("Jump",profile:"original",on:false)
+    library = try Library(directory:folder,defaults:prefs)
+    try check(library.recentActions.first == keys[5] && library.recentActions.count == 10,"最近播放重启后保留")
+    try check(library.favorites["original"] == ["Clap"] && library.isFavorite("Run",profile:"imported")
+              && !library.isFavorite("Run",profile:"original"),"收藏按角色分开保存")
+    let groups = PetAction.groups(matching:"鼓掌",category:nil).flatMap(\.actions)
+    try check(groups.contains(.clap) && PetAction.clap.matches("鼓掌",normalized:"鼓掌"),"收藏和最近列表沿用动作搜索")
+    prefs.removePersistentDomain(forName:suite)
+}
+
+private func checkThumbnails(_ c: Character, scratch: URL) throws {
+    let prefs = UserDefaults(suiteName:"local.misaka.tests.thumbs.\(UUID())")!
+    let folder = scratch.appendingPathComponent("thumbs-\(UUID())")
+    let library = try Library(directory:folder,defaults:prefs)
+    let subject = ActionThumbnails.Subject(.original,library:library)
+    let thumbnails = ActionThumbnails(directory:folder,character:c)
+    let actions: [PetAction] = [.clap,.jump,.coinToss,.sit,.run]+PetAction.allCases.filter(\.isDance).prefix(2)
+    var images = [PetAction:NSImage]()
+    var answered = 0
+    let start = Date()
+    for action in actions {
+        thumbnails.request(action,subject) { image in answered += 1; images[action] = image }
+    }
+    try check(answered == 0 && Date().timeIntervalSince(start) < 0.05,"缩略图在后台生成，不占用主线程")
+    wait(30) { answered == actions.count }
+    try check(answered == actions.count && images.count == actions.count,"每个动作都生成缩略图")
+    let cache = ActionThumbnails.folder(in:folder,profile:"original")
+    let files = (try? FileManager.default.contentsOfDirectory(atPath:cache.path)) ?? []
+    try check(files.count == actions.count && files.allSatisfy { $0.hasSuffix("-"+subject.version+".png") }
+              && files.contains { $0.hasPrefix("Clap-") },"缩略图按角色、动作和资源版本缓存")
+    for (action,image) in images {
+        guard let cg = image.cgImage(forProposedRect:nil,context:nil,hints:nil) else { throw PetError("缩略图无法读取") }
+        try check(cg.width >= 60 && cg.height >= 60,"缩略图尺寸")
+        // Some pixels are drawn, and the corners stay transparent.
+        let bitmap = NSBitmapImageRep(cgImage:cg)
+        var drawn = 0
+        for x in stride(from:0,to:bitmap.pixelsWide,by:3) { for y in stride(from:0,to:bitmap.pixelsHigh,by:3) where (bitmap.colorAt(x:x,y:y)?.alphaComponent ?? 0) > 0.5 { drawn += 1 } }
+        try check(drawn > 20 && (bitmap.colorAt(x:0,y:0)?.alphaComponent ?? 1) < 0.1,action.title+" 缩略图画出人物")
+        try? bitmap.representation(using:.png,properties:[:])?.write(to:scratch.appendingPathComponent("thumbnail-\(action.rawValue).png"))
+    }
+    var immediate: NSImage?
+    thumbnails.request(.clap,subject) { immediate = $0 }
+    try check(immediate != nil,"已生成的缩略图直接返回")
+    // A new list (the settings window reopened) reads the stills from disk instead of rendering again.
+    let reopened = ActionThumbnails(directory:folder,character:c)
+    var reread: NSImage?
+    let before = Date()
+    reopened.request(.jump,subject) { reread = $0 }
+    wait(5) { reread != nil }
+    try check(reread != nil && Date().timeIntervalSince(before) < 2,"重新打开设置时从磁盘读取缩略图")
+    // Rows that scroll away give up their place.
+    var cancelled: NSImage?? = .none
+    let token = reopened.request(PetAction.allCases.last!,subject) { cancelled = .some($0) }
+    reopened.cancel(token)
+    try check(cancelled != nil,"滚出视野的行取消请求")
+    var imported = Profile(id:"static-\(UUID())",name:"静态")
+    imported.mapping = [:]
+    var none: NSImage?? = .none
+    thumbnails.request(.clap,ActionThumbnails.Subject(imported,library:library)) { none = .some($0) }
+    wait(10) { none != nil }
+    try check(none == .some(nil),"导入角色的模型不可用时不生成缩略图")
+}
+
+private func checkDiagnostics(scratch: URL) throws {
+    Logger(subsystem:"local.misaka.validation",category:"diagnostics").notice("diagnostics marker 7341")
+    let prefs = UserDefaults(suiteName:"local.misaka.tests.diagnostics.\(UUID())")!
+    let folder = scratch.appendingPathComponent("diagnostics-\(UUID())")
+    let library = try Library(directory:folder,defaults:prefs)
+    var imported = Profile(id:UUID().uuidString,name:"导入的测试角色")
+    imported.pinnedAction = "Clap"
+    library.save(imported)
+    try FileManager.default.createDirectory(at:library.folder(imported.id),withIntermediateDirectories:true)
+    try Data(repeating:7,count:4096).write(to:library.folder(imported.id).appendingPathComponent("model.json"))
+    let item = library.wardrobeFolder("original").appendingPathComponent("item-1")
+    try FileManager.default.createDirectory(at:item,withIntermediateDirectories:true)
+    try Data(#"{"name":"测试外套","slot":"top","overlay":"overlay.png"}"#.utf8).write(to:item.appendingPathComponent("item.json"))
+    try Data(repeating:1,count:2048).write(to:item.appendingPathComponent("overlay.png"))
+    let preferences: [String:Any] = ["dialogueHistory":Data(repeating:0,count:5000),"greetings":true,"focusMinutes":25,
+                                     "hourlyText":"起来走走","recentActions":["Clap","Jump"]]
+    let zip = scratch.appendingPathComponent("诊断-\(UUID()).zip")
+    var finished = false, failure: Error?
+    Diagnostics.export(library:library,preferences:preferences,to:zip) { error in failure = error; finished = true }
+    wait(30) { finished }
+    try check(finished && failure == nil && FileManager.default.fileExists(atPath:zip.path),"导出诊断包")
+    let unpacked = scratch.appendingPathComponent("诊断解压-\(UUID())")
+    let unzip = Process()
+    unzip.executableURL = URL(fileURLWithPath:"/usr/bin/ditto")
+    unzip.arguments = ["-x","-k",zip.path,unpacked.path]
+    try unzip.run(); unzip.waitUntilExit()
+    let root = unpacked.appendingPathComponent(zip.deletingPathExtension().lastPathComponent)
+    func text(_ name: String) throws -> String { try String(contentsOf:root.appendingPathComponent(name),encoding:.utf8) }
+    let names = Set((try? FileManager.default.contentsOfDirectory(atPath:root.path)) ?? [])
+    try check(names == ["系统信息.txt","日志.txt","偏好设置.txt","角色与服装.txt"],"诊断包包含四个文件")
+    let system = try text("系统信息.txt")
+    let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "?"
+    try check(system.contains("Misaka \(version)（build ") && system.contains("macOS：") && system.contains("机型：Mac")
+              && system.contains("屏幕：") && system.contains("最高 "),"系统信息含版本、系统、机型和屏幕刷新率")
+    let settings = try text("偏好设置.txt")
+    try check(settings.contains("dialogueHistory = <二进制数据，5000 字节>") && settings.contains("greetings = true")
+              && settings.contains("focusMinutes = 25") && settings.contains("hourlyText = \"起来走走\"")
+              && settings.contains("recentActions = [\"Clap\", \"Jump\"]") && !settings.contains("AAAA"),
+              "偏好设置列出键和值，二进制只记大小")
+    let imports = try text("角色与服装.txt")
+    try check(imports.contains("导入的测试角色（导入角色，") && imports.contains("服装：测试外套（top，")
+              && imports.contains("御坂美琴（内置角色）"),"角色与服装只列名字和大小")
+    let logs = try text("日志.txt")
+    try check(logs.contains("diagnostics marker 7341") && logs.hasPrefix("本进程"),"日志来自本进程")
+    try check(Diagnostics.defaultFileName().hasSuffix(".zip") && Diagnostics.sysctl("hw.model")?.isEmpty == false,"默认文件名和机型")
+}

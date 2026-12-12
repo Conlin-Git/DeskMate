@@ -136,6 +136,17 @@ final class Library:ObservableObject {
     @Published var calendarAlerts: Bool { didSet { defaults.set(calendarAlerts,forKey:"calendarAlerts"); onCalendarChange?() } }
     @Published var calendarLead: Int { didSet { defaults.set(calendarLead,forKey:"calendarLead"); onCalendarChange?() } }
     @Published var hotKeys: Bool { didSet { defaults.set(hotKeys,forKey:"hotKeys"); onHotKeysChange?() } }
+    /// The shortcut of each global action; a missing entry means the user cleared it.
+    @Published private(set) var shortcuts: [HotKeyAction:HotKeyShortcut]
+    /// Why a shortcut could not be registered, by action. Filled in by the app after each registration.
+    @Published var hotKeyProblems: [HotKeyAction:String] = [:]
+    /// The action whose shortcut is being recorded; global shortcuts are off meanwhile so the keys reach the recorder.
+    @Published var recordingHotKey: HotKeyAction? = nil { didSet { if oldValue != recordingHotKey { onHotKeysChange?() } } }
+    /// Favourite actions of each character, by profile id.
+    @Published private(set) var favorites: [String:[String]]
+    /// Actions played lately from the menus, a click or the preview, newest first.
+    @Published private(set) var recentActions: [String]
+    static let recentLimit = 10
     @Published var frameRate: FrameRatePolicy {
         didSet { defaults.set(frameRate.fixed,forKey:"frameRateFixed"); defaults.set(frameRate.top,forKey:"frameRateTop") }
     }
@@ -192,12 +203,49 @@ final class Library:ObservableObject {
         calendarAlerts = flag("calendarAlerts",false)
         calendarLead = Self.calendarLeadChoices.contains(defaults.integer(forKey:"calendarLead")) ? defaults.integer(forKey:"calendarLead") : 10
         hotKeys = flag("hotKeys",true)
+        shortcuts = Dictionary(uniqueKeysWithValues:HotKeyAction.allCases.compactMap { action in
+            HotKeyShortcut.stored(for:action,in:defaults).map { (action,$0) }
+        })
+        favorites = (defaults.dictionary(forKey:"favoriteActions") as? [String:[String]]) ?? [:]
+        recentActions = Array(((defaults.array(forKey:"recentActions") as? [String]) ?? []).prefix(Self.recentLimit))
         let top = defaults.integer(forKey:"frameRateTop")
         frameRate = FrameRatePolicy(fixed:flag("frameRateFixed",false),top:FrameRatePolicy.choices.contains(top) ? top : FrameRatePolicy().top)
         hourly=defaults.bool(forKey:"hourly");hourlyText=defaults.string(forKey:"hourlyText") ?? "起来走走，看看远处。"
         // The reminder action used to be a rotation slot of the active character; keep that choice once.
         reminderAction=defaults.string(forKey:"reminderAction") ?? previous.reminderAction?.rawValue ?? ""
         defaults.set(reminderAction,forKey:"reminderAction")
+    }
+    func shortcut(_ action: HotKeyAction) -> HotKeyShortcut? { shortcuts[action] }
+    /// Saves a shortcut, or clears it with nil. Returns why it was refused.
+    @discardableResult func setShortcut(_ shortcut: HotKeyShortcut?, for action: HotKeyAction) -> String? {
+        if let shortcut {
+            guard shortcut.hasCommandModifier else { return "快捷键需要包含 ⌘、⌃ 或 ⌥ 中的至少一个。" }
+            if let other = shortcuts.first(where:{ $0.key != action && $0.value == shortcut })?.key {
+                return "\(shortcut.title) 已用于「\(other.title)」。"
+            }
+        }
+        shortcuts[action] = shortcut
+        HotKeyShortcut.store(shortcut,for:action,in:defaults)
+        onHotKeysChange?()
+        return nil
+    }
+    /// Back to the shortcut the app shipped with, unless the other action now uses it.
+    @discardableResult func resetShortcut(_ action: HotKeyAction) -> String? { setShortcut(action.defaultShortcut,for:action) }
+    func isFavorite(_ action: String, profile: String) -> Bool { favorites[profile]?.contains(action) ?? false }
+    func setFavorite(_ action: String, profile: String, on: Bool) {
+        var list = favorites[profile] ?? []
+        list.removeAll { $0 == action }
+        if on { list.append(action) }
+        favorites[profile] = list.isEmpty ? nil : list
+        defaults.set(favorites,forKey:"favoriteActions")
+    }
+    /// Remembers an action played from a menu, a click or the preview.
+    func noteRecent(_ action: String) {
+        var list = recentActions
+        list.removeAll { $0 == action }
+        list.insert(action,at:0)
+        recentActions = Array(list.prefix(Self.recentLimit))
+        defaults.set(recentActions,forKey:"recentActions")
     }
     func setDesktopSize(_ fraction: Double) {
         let size = DesktopSize.clamp(fraction)
@@ -230,6 +278,8 @@ final class Library:ObservableObject {
         if active==id {select("original")}
         profiles.removeAll {$0.id==id}
         saveProfiles()
+        if favorites[id] != nil {favorites[id]=nil;defaults.set(favorites,forKey:"favoriteActions")}
+        try? files.removeItem(at:ActionThumbnails.folder(in:directory,profile:id))
         return true
     }
     func importFile(_ url:URL,completion:@escaping (Profile,ImportedModel)->Void) {

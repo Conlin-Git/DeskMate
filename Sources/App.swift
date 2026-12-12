@@ -10,7 +10,8 @@ final class PetPanel:NSPanel {
     override var canBecomeMain:Bool { false }
 }
 
-final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDelegate, NSMenuItemValidation {
+final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDelegate, SPUStandardUserDriverDelegate,
+                 NSMenuItemValidation {
     private var panel:PetPanel!, view:PetView!, item:NSStatusItem!
     private var queuedCommands:[PetCommand]=[]
     private var stopClock: (() -> Void)?
@@ -60,8 +61,11 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private var shownTasks:[PetTask]=[]
     private var reminderEnds:[String:Double]=[:]
     private var updater:SPUStandardUpdaterController?
+    /// The version a scheduled check found; the status menu offers it instead of a window popping up.
+    private var waitingUpdate:String?
     private var activeProfile:Profile {library.profile(library.active)}
     func applicationDidFinishLaunching(_ notification:Notification) {
+        IntentCommands.handler = { [weak self] command in self?.perform(command) }
         do {
             guard let resources=Bundle.main.resourceURL else {throw PetError("无法定位桌宠资源")}
             let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
@@ -93,7 +97,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             fitPet(keepOrigin:true)
             panel.delegate=self
             NotificationCenter.default.addObserver(self,selector:#selector(screenLayoutChanged(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
-            view.onAction = { [weak self] a in self?.play(a) }
+            view.onAction = { [weak self] a in self?.play(a,recent:true) }
             view.onTap = { [weak self] part in self?.desktopTap(part) }
             view.onLift = { [weak self] in self?.lifted() }
             view.onMoved = { [weak self] shaken in
@@ -163,6 +167,8 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             applyHotKeys()
             applyCalendar()
             reminders.wake()
+            // Created at launch so Sparkle's scheduled checks run; without a feed there is nothing to check.
+            if configuredFeed != nil {makeUpdater()}
             let queued=queuedCommands;queuedCommands=[]
             queued.forEach(handle)
         } catch {
@@ -171,15 +177,18 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         }
     }
     func application(_ application:NSApplication,open urls:[URL]) {
-        for command in urls.compactMap(PetCommand.parse) {
-            if view == nil {queuedCommands.append(command)} else {handle(command)}
-        }
+        urls.compactMap(PetCommand.parse).forEach(perform)
+    }
+    /// `misakapet://` links and Shortcuts actions; commands that arrive during launch wait for the pet.
+    func perform(_ command:PetCommand) {
+        if view == nil {queuedCommands.append(command)} else {handle(command)}
     }
     private func handle(_ command:PetCommand) {
         switch command {
         case .action(let action): pin(action)
         case .auto: resumeAutomatic()
         case .say(let text,let action): announce(text,action:action,seconds:min(20,max(5,Double(text.count)*0.35+3)))
+        case .visibility(let shown): if shown.map({ $0 == userHidden }) ?? true { toggleHidden() }
         }
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
@@ -236,8 +245,10 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     @objc private func powerStateChanged(_ notification:Notification) {
         DispatchQueue.main.async { [weak self] in self?.powerSaving = FrameRatePolicy.systemSaving }
     }
-    private func play(_ action:PetAction, repeating:Bool=false) {
+    /// `recent`: chosen from a menu or by a click, so it joins the recent list of the action library.
+    private func play(_ action:PetAction, repeating:Bool=false, recent:Bool=false) {
         guard view.animated, repeating || (!view.player.repeating && !view.player.isDancing) else{return}
+        if recent {library.noteRecent(action.rawValue)}
         if occasion == .click { clearTransient() }
         let now=ProcessInfo.processInfo.systemUptime
         nextAutoAction=now+15;lastAction=action
@@ -280,16 +291,19 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
     private func makeStatusMenu()->NSMenu {
         let menu=NSMenu();menu.delegate=self
         let title=menu.addItem(withTitle:"Misaka",action:nil,keyEquivalent:"");title.tag=77
+        let update=menu.addItem(withTitle:"",action:#selector(showWaitingUpdate),keyEquivalent:"")
+        update.target=self;update.tag=83;update.isHidden=true
         menu.addItem(.separator())
         addPlaybackItems(to:menu)
         menu.addItem(.separator())
         addFocusItem(to:menu)
         menu.addItem(.separator())
         let settings=menu.addItem(withTitle:"设置…",action:#selector(openStudio),keyEquivalent:",");settings.target=self
-        let hide=menu.addItem(withTitle:"隐藏桌宠",action:#selector(toggleHidden),keyEquivalent:"m")
-        hide.keyEquivalentModifierMask=[.control,.option];hide.target=self;hide.tag=81
-        let home=menu.addItem(withTitle:"移回屏幕右下角",action:#selector(moveHome),keyEquivalent:"M")
-        home.keyEquivalentModifierMask=[.control,.option];home.target=self
+        let hide=menu.addItem(withTitle:"隐藏桌宠",action:#selector(toggleHidden),keyEquivalent:"")
+        hide.target=self;hide.tag=81
+        let home=menu.addItem(withTitle:"移回屏幕右下角",action:#selector(moveHome),keyEquivalent:"")
+        home.target=self;home.tag=82
+        showShortcuts(in:menu)
         menu.addItem(.separator())
         let quit=menu.addItem(withTitle:"退出 Misaka",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q");quit.target=NSApp
         return menu
@@ -301,17 +315,22 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         menu.item(withTag:77)?.title=focusStatus ?? active.map{mode+" · "+$0.title} ?? (activeProfile.name+" · 待机")
         menu.item(withTag:80)?.title=focusMenuTitle
         menu.item(withTag:81)?.title=userHidden ? "显示桌宠" : "隐藏桌宠"
+        showShortcuts(in:menu)
+        if let row=menu.item(withTag:83) {
+            row.isHidden=waitingUpdate==nil
+            row.title="有新版本 \(waitingUpdate ?? "")…"
+        }
         for row in menu.items where row.representedObject != nil {
             row.isEnabled=view.animated
             row.state=(view.player.repeating && active?.rawValue == row.representedObject as? String) ? .on:.off
         }
     }
     @objc private func choose(_ sender:NSMenuItem) {
-        if let raw=sender.representedObject as? String,let a=PetAction(rawValue:raw){pin(a)}
+        if let raw=sender.representedObject as? String,let a=PetAction(rawValue:raw){pin(a,recent:true)}
     }
-    private func pin(_ action:PetAction) {
+    private func pin(_ action:PetAction, recent:Bool=false) {
         guard view.animated else{return}
-        play(action,repeating:true)
+        play(action,repeating:true,recent:recent)
         savePin(action.rawValue)
     }
     private func savePin(_ key:String?) {
@@ -391,12 +410,35 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         }
         return nil
     }
+    private func makeUpdater() {
+        updater=SPUStandardUpdaterController(startingUpdater:true,updaterDelegate:self,userDriverDelegate:self)
+    }
     @objc private func checkUpdates(){
         guard configuredFeed != nil else {
             showAbout();library.error="当前版本未配置更新服务。可前往项目页面查看最新版本。";return
         }
-        if updater==nil {updater=SPUStandardUpdaterController(startingUpdater:true,updaterDelegate:self,userDriverDelegate:nil)}
+        if updater==nil {makeUpdater()}
         updater?.checkForUpdates(nil)
+    }
+    /// The menu entry of an update found in the background: now Sparkle shows its window.
+    @objc private func showWaitingUpdate() {
+        NSApp.activate(ignoringOtherApps:true)
+        updater?.checkForUpdates(nil)
+    }
+    // Gentle reminders: a scheduled check that finds an update adds a menu entry rather than a window in front of the user.
+    var supportsGentleScheduledUpdateReminders:Bool {true}
+    func standardUserDriverShouldHandleShowingScheduledUpdate(_ update:SUAppcastItem,andInImmediateFocus immediateFocus:Bool)->Bool {false}
+    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate:Bool,forUpdate update:SUAppcastItem,state:SPUUserUpdateState) {
+        guard !handleShowingUpdate else {return}
+        waitingUpdate=update.displayVersionString
+        item?.button?.toolTip="Misaka · 有新版本 "+update.displayVersionString
+    }
+    func standardUserDriverDidReceiveUserAttention(forUpdate update:SUAppcastItem) {clearWaitingUpdate()}
+    func standardUserDriverWillFinishUpdateSession() {clearWaitingUpdate()}
+    private func clearWaitingUpdate() {
+        guard waitingUpdate != nil else {return}
+        waitingUpdate=nil
+        item?.button?.toolTip=view?.player.action.map { "Misaka · "+$0.title } ?? "Misaka"
     }
     private func sessionChanged(_ available: Bool, greetOnReturn: Bool) {
         companion.session(available,now:ProcessInfo.processInfo.systemUptime,greetOnReturn:greetOnReturn)
@@ -464,7 +506,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         if !rapid && !pinned && !dancing {
             if acknowledging {
                 let choices=view.slots.filter {$0 != view.player.action && $0.rawValue != "Breathing_Idle"}
-                play(choices.randomElement() ?? (view.player.action == .clap ? .jump:.clap))
+                play(choices.randomElement() ?? (view.player.action == .clap ? .jump:.clap),recent:true)
             } else if hasSlot {view.randomAction()}
         }
         let action = (pinned || dancing || hasSlot || acknowledging) ? view.player.action : nil
@@ -693,11 +735,37 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
         sessionChanged(visible,greetOnReturn:greet && session.available)
     }
     @objc private func toggleHidden() { userHidden.toggle(); refreshVisibility() }
+    /// Registers the shortcuts saved in settings; while one is being recorded, none are active.
     private func applyHotKeys() {
-        guard library.hotKeys else { hotKeys.unregister(); return }
-        let actions: [() -> Void] = [{ [weak self] in self?.toggleHidden() },
-                                     { [weak self] in if self?.userHidden == true { self?.toggleHidden() }; self?.moveHome() }]
-        hotKeys.register(zip(HotKeys.bindings,actions).map { HotKeys.Binding(key:$0.0.key,modifiers:$0.0.modifiers,action:$0.1) })
+        if let menu = item?.menu { showShortcuts(in:menu) }
+        guard library.hotKeys, library.recordingHotKey == nil else {
+            hotKeys.unregister()
+            if library.recordingHotKey == nil, !library.hotKeyProblems.isEmpty { library.hotKeyProblems = [:] }
+            return
+        }
+        let set = HotKeyAction.allCases.compactMap { action in library.shortcut(action).map { (action,$0) } }
+        let statuses = hotKeys.register(set.map { action,shortcut in
+            HotKeys.Binding(key:shortcut.key,modifiers:shortcut.modifiers) { [weak self] in self?.run(action) }
+        })
+        var problems = [HotKeyAction:String]()
+        for ((action,shortcut),status) in zip(set,statuses) {
+            if status == HotKeys.taken { problems[action] = "\(shortcut.title) 已被其他应用占用，请换一个组合键。" }
+            else if status != noErr { problems[action] = "\(shortcut.title) 无法注册（错误 \(status)），请换一个组合键。" }
+            else if shortcut.conflictsWithSystem { problems[action] = "\(shortcut.title) 与系统快捷键相同，可能不起作用。" }
+        }
+        if problems != library.hotKeyProblems { library.hotKeyProblems = problems }
+    }
+    private func run(_ action: HotKeyAction) {
+        switch action {
+        case .toggle: toggleHidden()
+        case .home: if userHidden { toggleHidden() }; moveHome()
+        }
+    }
+    /// Menu items show the shortcuts that are actually on.
+    private func showShortcuts(in menu: NSMenu) {
+        for (tag,action) in [(81,HotKeyAction.toggle),(82,.home)] {
+            menu.item(withTag:tag)?.show(library.hotKeys ? library.shortcut(action) : nil)
+        }
     }
     private func applyCalendar() {
         calendarWatch.lead = library.calendarLead
@@ -762,7 +830,7 @@ final class App: NSObject, NSWindowDelegate, NSApplicationDelegate, NSMenuDelega
             if library.clickReplies, let line = selectLine(.click,rapid:true) { showLine(line,occasion:.click) }
             return true
         }
-        if let action = Self.touchActions[part].flatMap(PetAction.init(rawValue:)) { play(action) } else { view.randomAction() }
+        if let action = Self.touchActions[part].flatMap(PetAction.init(rawValue:)) { play(action,recent:true) } else { view.randomAction() }
         if library.clickReplies, let line = book.pick(scene:"touch",part:part.rawValue) { showLine(line,occasion:.click,delay:0.25) }
         return true
     }
